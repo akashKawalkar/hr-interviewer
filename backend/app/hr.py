@@ -4,10 +4,10 @@ import secrets
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
-from app import scorecard
+from app import hr_notes, scorecard
 from app.config import Settings, get_settings
 from app.content import get_content
 from app.db import Database, DatabaseError, get_db
@@ -129,3 +129,33 @@ def make_scorecard(
         return scorecard.create(db, llm, interview, candidate, messages)
     except LLMError as error:
         raise HTTPException(502, f"Could not create the scorecard: {error}. Try again.") from error
+
+
+def _candidate(db: Database, candidate_id: UUID) -> dict:
+    candidate = db.get_candidate(str(candidate_id))
+    if not candidate:
+        raise HTTPException(404, "Candidate not found.")
+    return candidate
+
+
+@router.get("/candidates/{candidate_id}")
+def read_notes(candidate_id: UUID, db: Annotated[Database, Depends(get_db)]) -> dict:
+    candidate = _candidate(db, candidate_id)
+    interview = db.get_interview_for_candidate(str(candidate_id))
+    if not interview:
+        raise HTTPException(404, "Candidate not found.")
+    return hr_notes.build(
+        candidate,
+        interview,
+        db.list_messages(interview["id"]),
+        db.list_flags(interview["id"]),
+        db.get_scorecard(interview["id"]),
+    )
+
+
+@router.get("/candidates/{candidate_id}/resume")
+def read_resume_file(candidate_id: UUID, db: Annotated[Database, Depends(get_db)]) -> Response:
+    path = _candidate(db, candidate_id).get("resume_path")
+    if not path:
+        raise HTTPException(404, "There is no resume for this candidate.")
+    return Response(db.download_resume(path), media_type="application/pdf")

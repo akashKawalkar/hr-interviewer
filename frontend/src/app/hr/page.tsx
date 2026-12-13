@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 
 import { api, errorText } from "@/lib/api";
@@ -161,7 +162,9 @@ export default function HrPage() {
         {candidates.map((c) => (
           <li key={c.id} className="flex items-center justify-between gap-4 py-3">
             <div>
-              <p className="font-medium">{c.name}</p>
+              <Link href={`/hr/candidates/${c.id}`} className="font-medium underline">
+                {c.name}
+              </Link>
               <p className="text-sm text-zinc-500">
                 {c.email} · {c.status.replace("_", " ")}
                 {c.form_submitted && " · form filled"}

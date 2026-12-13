@@ -127,7 +127,7 @@ def test_a_trait_seen_in_one_answer_is_low_confidence():
     def seen(trait, message_id):
         return {"trait": trait, "quote": "q", "note": "n", "message_id": message_id}
 
-    result = scorecard._impressions(
+    result = scorecard.impressions(
         [seen("ownership", 2), seen("ownership", 4), seen("curiosity", 2), seen("curiosity", 2)]
     )
     assert [(i["trait"], i["confidence"]) for i in result] == [

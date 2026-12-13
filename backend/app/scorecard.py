@@ -78,7 +78,7 @@ def recommend(scores: list[int], incomplete: bool) -> str:
     return "hold"
 
 
-def _impressions(observations: list[dict]) -> list[dict]:
+def impressions(observations: list[dict]) -> list[dict]:
     """Groups what was noted during the interview. A trait seen once is low confidence."""
     by_trait: dict[str, list[dict]] = {}
     for o in observations:
@@ -188,7 +188,7 @@ def build(llm: LLM, interview: dict, candidate: dict, messages: list[dict], inco
         "scores": scores,
         "average": round(sum(given) / len(given), 1) if given else None,
         "summary": clean(draft.summary),
-        "impressions": _impressions(interview["stated"].get("observations", [])),
+        "impressions": impressions(interview["stated"].get("observations", [])),
         "incomplete": incomplete,
         "recommendation": recommend(given, incomplete),
     }
