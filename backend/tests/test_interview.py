@@ -231,11 +231,13 @@ def test_a_full_interview_with_the_ai_down(chat):
     assert asked == [*ids(), ids()[-1]]
 
 
-def test_after_fifteen_minutes_it_goes_to_salary(chat):
-    chat.db.started -= timedelta(minutes=20)
+def test_a_long_interview_still_asks_every_question(chat):
+    chat.db.started -= timedelta(minutes=40)
     chat.start()
-    state = chat.say().json()
-    assert state["input"] == "salary" and "boxes below" in state["messages"][-1]["content"]
+    chat.ai.move = "follow_up"
+    for question_id in ids()[1:4]:
+        chat.say()
+        assert chat.db.interview["question_id"] == question_id  # no follow-ups this late
 
 
 def test_sending_twice_and_an_unanswered_message(chat):

@@ -10,13 +10,13 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app import salary
-from app.content import STAGES, Question, get_content
+from app.content import Question, get_content
 from app.db import Database
 from app.guardrails import has_prohibited_topic
 from app.llm import LLM, LLMError, Message
 
-NO_EXTRAS_AFTER_MINUTES = 12  # no more follow-ups or challenge
-SKIP_TO_SALARY_AFTER_MINUTES = 15
+# After this, no more follow-ups or challenge. Every main question is still asked.
+NO_EXTRAS_AFTER_MINUTES = 12
 
 Move = Literal["follow_up", "challenge", "next"]
 Trait = Literal[
@@ -85,10 +85,8 @@ def _minutes_since(timestamp: str) -> float:
     return (datetime.now(UTC) - datetime.fromisoformat(timestamp)).total_seconds() / 60
 
 
-def _next_question(questions: list[Question], current: Question, minutes: float) -> Question | None:
+def _next_question(questions: list[Question], current: Question) -> Question | None:
     rest = questions[questions.index(current) + 1 :]
-    if minutes > SKIP_TO_SALARY_AFTER_MINUTES:
-        rest = [q for q in rest if STAGES.index(q.stage) >= STAGES.index("salary")]
     return rest[0] if rest else None
 
 
@@ -233,7 +231,7 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
     questions = questions_for(candidate)
     current = next(q for q in questions if q.id == interview["question_id"])
     minutes = _minutes_since(messages[0]["created_at"])
-    upcoming = _next_question(questions, current, minutes)
+    upcoming = _next_question(questions, current)
     asked = sum(m["sender"] == "agent" and m["question_id"] == current.id for m in messages)
 
     allowed: list[Move] = ["next"]

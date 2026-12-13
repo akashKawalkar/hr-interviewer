@@ -52,7 +52,7 @@ def build(candidate: dict, interview: dict, messages: list[dict], flags: list, c
         },
         "verify_answers": _verify_answers(candidate, messages),
         "scorecard": card["data"] if card else None,
-        "can_score": not card and (done or stale),
+        "can_score": (done or stale) and not interview.get("final_decision"),
         "impressions": (
             card["data"]["impressions"]
             if card

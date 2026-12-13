@@ -51,6 +51,7 @@ class ScoringAI(FakeAI):
         super().__init__()
         self.scores = [entry(c) for c in ALL]
         self.broken, self.transcripts = False, []
+        self.drafts = []  # one per call; after that, `scores` is used
 
     def generate(self, system, messages, **kwargs):
         if not kwargs.get("tools"):
@@ -58,7 +59,10 @@ class ScoringAI(FakeAI):
         self.transcripts.append(messages[0].text)
         if self.broken:
             raise LLMError("down")
-        arguments = {"scores": self.scores, "summary": "Built a search feature."}
+        scores = self.drafts.pop(0) if self.drafts else self.scores
+        if isinstance(scores, Exception):
+            raise scores
+        arguments = {"scores": scores, "summary": "Built a search feature."}
         return Reply(tool_calls=[ToolCall(name="record_scorecard", arguments=arguments)])
 
 
@@ -109,16 +113,15 @@ def test_scores_without_a_real_quote_are_not_counted(chat):
 @pytest.mark.parametrize(
     ("scores", "incomplete", "expected"),
     [
-        ([4, 4, 3, 3], False, "proceed"),  # exactly 3.5
-        ([4, 4, 3, 3], True, "hold"),
-        ([5, 5, 5, 2], False, "hold"),  # one low score
-        ([4, 3, 3, 3], False, "hold"),
-        ([2, 2, 3, 3], False, "hold"),  # exactly 2.5
-        ([2, 2, 2, 3], False, "reject"),
-        ([2, 2, 2, 3], True, "reject"),
-        ([5, 5, 5], False, "hold"),  # too few scored
-        ([5, 5, 5, 5, 5, None], False, "hold"),  # one without evidence
-        ([2, 2, 2, 2, None, None], False, "reject"),
+        ([4, 4, 4, 3, 3, 3], False, "proceed"),  # exactly 3.5
+        ([4, 4, 4, 3, 3, 3], True, "hold"),
+        ([5, 5, 5, 5, 5, 2], False, "hold"),  # one low score
+        ([4, 4, 3, 3, 3, 3], False, "hold"),
+        ([3, 3, 3, 2, 2, 2], False, "hold"),  # exactly 2.5
+        ([3, 3, 2, 2, 2, 2], False, "reject"),
+        ([3, 3, 2, 2, 2, 2], True, "reject"),
+        ([5, 5, 5, 5, 5, None], False, "hold"),  # a missing score is always left to HR
+        ([1, 1, 1, 1, 1, None], False, "hold"),
     ],
 )
 def test_recommendation_rule(scores, incomplete, expected):
@@ -158,3 +161,32 @@ def test_an_abandoned_interview_is_scored_only_after_silence(chat):
         message["created_at"] = (chat.db.started - timedelta(minutes=31)).isoformat()
     card = chat.client.post(URL, headers=HR).json()
     assert card["incomplete"] and card["recommendation"] == "hold"
+
+
+def test_one_missing_score_means_hold_and_says_why(chat):
+    chat.ai.scores = [entry(c, score=5) for c in ALL[:-1]] + [entry("culture_fit", score=None)]
+    finish(chat)
+    assert chat.db.card["recommendation"] == "hold" and chat.db.card["average"] == 5
+    assert chat.db.card["hold_reasons"] == ["Not enough evidence: Culture fit"]
+    assert len(chat.ai.transcripts) == 1  # "no evidence" is an answer, so it is not retried
+
+
+def test_a_refused_quote_is_asked_for_again(chat):
+    good, bad = [entry(c) for c in ALL], [entry(c) for c in ALL[:-1]]
+    bad.append(entry("culture_fit", quote="I built ... myself"))
+    chat.ai.drafts = [bad, good]
+    finish(chat)
+    assert chat.db.card["recommendation"] == "proceed" and chat.db.card["hold_reasons"] == []
+
+
+def test_a_quote_refused_twice_is_not_called_missing_evidence(chat):
+    chat.ai.scores = [entry(c) for c in ALL[:-1]] + [entry("culture_fit", quote="never said this")]
+    finish(chat)
+    assert chat.db.card["recommendation"] == "hold"
+    assert chat.db.card["hold_reasons"] == ["Score could not be verified: Culture fit"]
+
+
+def test_a_failed_retry_keeps_the_first_scores(chat):
+    chat.ai.drafts = [[entry(c) for c in ALL[:-1]], LLMError("down")]
+    finish(chat)
+    assert chat.db.card["average"] == 4 and chat.db.card["recommendation"] == "hold"

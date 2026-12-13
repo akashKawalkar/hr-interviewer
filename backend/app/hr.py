@@ -37,7 +37,7 @@ class CandidateRow(BaseModel):
     form_submitted: bool
     token: str
     recommendation: str | None  # None until there is a scorecard
-    incomplete: bool
+    hold_reasons: list[str]
     decision: str | None  # the human one
     open_flags: int
 
@@ -66,7 +66,7 @@ def list_candidates(db: Annotated[Database, Depends(get_db)]) -> list[CandidateR
                 form_submitted=candidate["form_submitted_at"] is not None,
                 token=interview["token"],
                 recommendation=card["recommendation"] if card else None,
-                incomplete=bool(card and card["data"].get("incomplete")),
+                hold_reasons=card["data"].get("hold_reasons", []) if card else [],
                 decision=interview.get("final_decision"),
                 open_flags=sum(f["status"] == "open" for f in interview.get("flags", [])),
             )

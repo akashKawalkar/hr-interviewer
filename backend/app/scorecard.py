@@ -18,7 +18,6 @@ from app.llm import LLM, LLMError, Message, Tool
 PROCEED_AVERAGE = 3.5
 PROCEED_LOWEST = 3  # one score below this stops a Proceed
 REJECT_BELOW_AVERAGE = 2.5
-MIN_SCORED = 4  # with fewer scored competencies the answer is always Hold; Proceed needs all
 
 STALE_AFTER_MINUTES = 30  # silence after which HR may score an unfinished interview
 MIN_QUOTE_WORDS = 3
@@ -68,17 +67,38 @@ def _find_quote(quote: str, answers: list[dict]) -> int | None:
 
 
 def recommend(scores: list[int | None], incomplete: bool) -> str:
-    """None means not enough evidence. It stops a Proceed, so dodging a question never helps."""
-    given = [score for score in scores if score is not None]
-    if len(given) < MIN_SCORED:
+    """None means there is no usable score. HR then has to judge, so the answer is Hold."""
+    if None in scores:
         return "hold"
-    average = sum(given) / len(given)
+    average = sum(scores) / len(scores)
     if average < REJECT_BELOW_AVERAGE:
         return "reject"
-    complete = len(given) == len(scores) and not incomplete
-    if complete and average >= PROCEED_AVERAGE and min(given) >= PROCEED_LOWEST:
+    if average >= PROCEED_AVERAGE and min(scores) >= PROCEED_LOWEST and not incomplete:
         return "proceed"
     return "hold"
+
+
+def hold_reasons(rows: list[dict], average: float | None, incomplete: bool) -> list[str]:
+    """Tells HR why the recommendation is Hold."""
+
+    def names(wanted: list[dict]) -> str:
+        return ", ".join(row["name"] for row in wanted)
+
+    unverified = [row for row in rows if row["unverified"]]
+    missing = [row for row in rows if row["score"] is None and not row["unverified"]]
+    low = [row for row in rows if row["score"] is not None and row["score"] < PROCEED_LOWEST]
+    reasons = []
+    if missing:
+        reasons.append(f"Not enough evidence: {names(missing)}")
+    if unverified:
+        reasons.append(f"Score could not be verified: {names(unverified)}")
+    if incomplete:
+        reasons.append("Interview not finished")
+    if low:
+        reasons.append(f"Scored below {PROCEED_LOWEST}: {names(low)}")
+    if average is not None and average < PROCEED_AVERAGE:
+        reasons.append(f"Average below {PROCEED_AVERAGE}")
+    return reasons
 
 
 def impressions(observations: list[dict]) -> list[dict]:
@@ -129,6 +149,44 @@ availability or notice period.
 Call record_scorecard once, with one entry for every competency."""
 
 
+def _ask(llm: LLM, system: str, transcript: str, attempts: int) -> Draft:
+    reply = llm.generate(
+        system,
+        [Message(role="user", text=f"<transcript>\n{transcript}\n</transcript>")],
+        tools=[SCORE_WRITER],
+        attempts=attempts,
+    )
+    call = next((c for c in reply.tool_calls if c.name == SCORE_WRITER.name), None)
+    if not call:
+        raise LLMError("the AI did not record a scorecard")
+    try:
+        return Draft.model_validate(call.arguments)
+    except ValidationError as error:
+        raise LLMError("the AI returned data in the wrong shape") from error
+
+
+def _fill(rows: list[dict], draft: Draft, answers: list[dict], name: str) -> None:
+    """Copies each usable score into its row, and marks the ones that code had to refuse."""
+    suggested = {s.competency_id: s for s in draft.scores}
+    for row in rows:
+        s = suggested.get(row["id"])
+        if s and s.score is None:  # the AI looked and found no evidence
+            row["unverified"] = False
+            continue
+        row["unverified"] = True
+        if not s or s.score not in range(1, 6) or has_prohibited_topic(s.quote, name):
+            continue
+        message_id = _find_quote(s.quote, answers)
+        if message_id is not None:
+            row |= {
+                "score": s.score,
+                "quote": s.quote.strip(),
+                "reason": "" if has_prohibited_topic(s.reason, name) else s.reason.strip(),
+                "message_id": message_id,
+                "unverified": False,
+            }
+
+
 def build(llm: LLM, interview: dict, candidate: dict, messages: list[dict], incomplete: bool) -> dict:
     """Returns the scorecard. Raises LLMError if the AI gives nothing usable."""
     content = get_content()
@@ -144,56 +202,50 @@ def build(llm: LLM, interview: dict, candidate: dict, messages: list[dict], inco
     transcript = "\n".join(
         f"{'Interviewer' if m['sender'] == 'agent' else 'Candidate'}: {m['content']}" for m in kept
     )
-    reply = llm.generate(
-        _system_prompt(fresher),
-        [Message(role="user", text=f"<transcript>\n{transcript}\n</transcript>")],
-        tools=[SCORE_WRITER],
-        attempts=3,
-    )
-    call = next((c for c in reply.tool_calls if c.name == SCORE_WRITER.name), None)
-    if not call:
-        raise LLMError("the AI did not record a scorecard")
-    try:
-        draft = Draft.model_validate(call.arguments)
-    except ValidationError as error:
-        raise LLMError("the AI returned data in the wrong shape") from error
-
     name = candidate["name"]
-
-    def clean(text: str) -> str:
-        return "" if has_prohibited_topic(text, name) else text.strip()
-
-    suggested = {s.competency_id: s for s in draft.scores}
-    scores = []
-    for competency in content.competencies:
-        row = {
+    rows = [
+        {
             "id": competency.id,
             "name": competency.name,
-            "score": None,  # shown as "not enough evidence"
+            "score": None,
             "quote": "",
             "reason": "",
             "message_id": None,
+            "unverified": False,  # True: the AI's score had no quote that code could confirm
         }
-        s = suggested.get(competency.id)
-        if s and s.score in range(1, 6) and not has_prohibited_topic(s.quote, name):
-            message_id = _find_quote(s.quote, answers)
-            if message_id is not None:
-                row |= {
-                    "score": s.score,
-                    "quote": s.quote.strip(),
-                    "reason": clean(s.reason),
-                    "message_id": message_id,
-                }
-        scores.append(row)
+        for competency in content.competencies
+    ]
+    system = _system_prompt(fresher)
+    draft = _ask(llm, system, transcript, attempts=3)
+    _fill(rows, draft, answers, name)
 
-    given = [row["score"] for row in scores if row["score"] is not None]
+    refused = [row for row in rows if row["unverified"]]
+    if refused:
+        system += (
+            "\n\nYour earlier scores for these were refused, because the score was missing or its "
+            f"quote was not found word for word: {', '.join(row['id'] for row in refused)}. "
+            "Score them again. Copy one unbroken phrase of at least "
+            f"{MIN_QUOTE_WORDS} words from a single candidate answer, without joining or shortening."
+        )
+        try:
+            _fill(refused, _ask(llm, system, transcript, attempts=1), answers, name)
+        except LLMError as error:  # the first answer is still worth keeping
+            logging.getLogger("uvicorn.error").warning("Scoring retry failed: %s", error)
+
+    scores = [row["score"] for row in rows]
+    given = [score for score in scores if score is not None]
+    average = sum(given) / len(given) if given else None
+    recommendation = recommend(scores, incomplete)
     return {
-        "scores": scores,
-        "average": round(sum(given) / len(given), 1) if given else None,
-        "summary": clean(draft.summary),
+        "scores": rows,
+        "average": None if average is None else round(average, 1),
+        "summary": "" if has_prohibited_topic(draft.summary, name) else draft.summary.strip(),
         "impressions": impressions(interview["stated"].get("observations", [])),
         "incomplete": incomplete,
-        "recommendation": recommend([row["score"] for row in scores], incomplete),
+        "recommendation": recommendation,
+        "hold_reasons": (
+            hold_reasons(rows, average, incomplete) if recommendation == "hold" else []
+        ),
     }
 
 

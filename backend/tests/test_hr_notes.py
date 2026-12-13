@@ -40,7 +40,10 @@ def test_notes_need_the_passcode(chat):
 def test_notes_bring_everything_together(chat):
     finish(chat)
     notes = chat.client.get(URL, headers=HR).json()
-    assert notes["scorecard"]["recommendation"] == "proceed" and not notes["can_score"]
+    assert notes["scorecard"]["recommendation"] == "proceed"
+    assert notes["can_score"]  # HR may score again until a decision is recorded
+    chat.db.interview["final_decision"] = "hold"
+    assert not chat.client.get(URL, headers=HR).json()["can_score"]
     assert notes["stated"]["expected_ctc"] == 1200000
     assert len(notes["verify_answers"]) == 2  # joining date and location
     assert len(notes["messages"]) == len(chat.db.messages)

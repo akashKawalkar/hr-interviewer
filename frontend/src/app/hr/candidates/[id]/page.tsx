@@ -15,6 +15,7 @@ type Score = {
   quote: string;
   reason: string;
   message_id: number | null;
+  unverified?: boolean; // missing on older scorecards
 };
 
 type Notes = {
@@ -45,6 +46,7 @@ type Notes = {
     average: number | null;
     summary: string;
     incomplete: boolean;
+    hold_reasons?: string[]; // missing on older scorecards
     scores: Score[];
   } | null;
   can_score: boolean;
@@ -223,6 +225,15 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
                 {scorecard.incomplete && " · interview incomplete"}
               </span>
             </p>
+            {scorecard.hold_reasons && scorecard.hold_reasons.length > 0 && (
+              <ul className="mt-2 flex flex-wrap gap-2 text-sm">
+                {scorecard.hold_reasons.map((reason) => (
+                  <li key={reason} className="rounded border border-amber-300 bg-amber-50 px-2 py-1">
+                    {reason}
+                  </li>
+                ))}
+              </ul>
+            )}
             {scorecard.summary && (
               <>
                 <p className="mt-3">{scorecard.summary}</p>
@@ -235,7 +246,7 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
         )}
         {notes.can_score && (
           <button onClick={score} disabled={scoring} className="mt-2 underline disabled:opacity-50">
-            {scoring ? "Scoring…" : "Generate scorecard"}
+            {scoring ? "Scoring…" : scorecard ? "Score again" : "Generate scorecard"}
           </button>
         )}
       </section>
@@ -317,7 +328,13 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
               <li key={s.id} className="py-3">
                 <p className="flex justify-between gap-4 font-medium">
                   {s.name}
-                  <span>{s.score === null ? "Not enough evidence" : `${s.score} / 5`}</span>
+                  <span>
+                    {s.score !== null
+                      ? `${s.score} / 5`
+                      : s.unverified
+                        ? "Could not be verified"
+                        : "Not enough evidence"}
+                  </span>
                 </p>
                 {s.score !== null && (
                   <>

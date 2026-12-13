@@ -13,7 +13,7 @@ type Candidate = {
   form_submitted: boolean;
   token: string;
   recommendation: string | null;
-  incomplete: boolean;
+  hold_reasons: string[];
   decision: string | null;
   open_flags: number;
 };
@@ -186,9 +186,13 @@ export default function HrPage() {
               {c.recommendation && (
                 <p className="text-sm">
                   AI recommends: <span className="font-medium capitalize">{c.recommendation}</span>
-                  {c.incomplete && " (interview incomplete)"}
                 </p>
               )}
+              {c.hold_reasons.map((reason) => (
+                <p key={reason} className="text-sm text-amber-700">
+                  {reason}
+                </p>
+              ))}
               {c.decision && (
                 <p className="text-sm">
                   Decision: <span className="font-medium capitalize">{c.decision}</span>
