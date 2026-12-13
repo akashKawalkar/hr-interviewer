@@ -36,6 +36,11 @@ class Question(BaseModel):
     competencies: list[str] = []
 
 
+class Consent(BaseModel):
+    version: str
+    points: list[str]
+
+
 class Content(BaseModel):
     company: Company
     rules: list[str]
@@ -78,3 +83,8 @@ def get_content() -> Content:
         competencies=competencies["competencies"],
         questions=_read("questions.yaml"),
     )
+
+
+@lru_cache
+def get_consent() -> Consent:
+    return Consent(**_read("consent.yaml"))

@@ -1,11 +1,24 @@
+import logging
 from typing import Annotated
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from app import candidate, hr
 from app.config import Settings, get_settings
+from app.db import DatabaseError
 
 app = FastAPI(title="HR Interviewer Agent")
+app.include_router(hr.router)
+app.include_router(candidate.router)
+
+
+@app.exception_handler(DatabaseError)
+def database_error(request: Request, error: DatabaseError) -> JSONResponse:
+    """The details go to the server log only."""
+    logging.getLogger("uvicorn.error").error("Database: %s", error)
+    return JSONResponse({"detail": "The database is not available. Please try again."}, 502)
 
 
 class Health(BaseModel):

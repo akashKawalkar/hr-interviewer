@@ -31,6 +31,10 @@ def main() -> int:
         interview = db.create_interview(candidate_id)
         iid = interview["id"]
         expect(db.get_interview_by_token(interview["token"])["id"] == iid, "interview link works")
+        consent = {"consented_at": "2026-12-13T00:00:00+00:00", "consent_version": "1"}
+        extra = {"session_key": "test-key", "environment_check": {"ok": True}}
+        saved = db.update_interview(iid, consent | extra)
+        expect(saved["consent_version"] == "1", "consent and session columns exist")
         db.update_interview(iid, {"status": "in_progress"})
 
         turn = dict(content="Hello", question_id="f_intro", source="llm", stage="verify")
@@ -38,7 +42,8 @@ def main() -> int:
         again = db.save_agent_turn(iid, reply_to=None, **turn)
         expect(first["id"] == again["id"], "greeting is saved only once")
 
-        sent = db.add_candidate_message(iid, "Hi there", "msg-1")
+        sent = db.add_candidate_message(iid, "Hi there", "msg-1", metrics={"response_ms": 1200})
+        expect(sent["metrics"] == {"response_ms": 1200}, "message timing is saved")
         resent = db.add_candidate_message(iid, "Hi there", "msg-1")
         expect(sent["id"] == resent["id"], "double send is saved only once")
 

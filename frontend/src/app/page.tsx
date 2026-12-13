@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { SetupStatus } from "./setup-status";
 
 export default function Home() {
@@ -8,6 +10,9 @@ export default function Home() {
         Runs the HR round for freshers and candidates with 0–6 years of experience.
       </p>
       <SetupStatus />
+      <Link href="/hr" className="mt-6 inline-block underline">
+        HR sign in
+      </Link>
     </main>
   );
 }

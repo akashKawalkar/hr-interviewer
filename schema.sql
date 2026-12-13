@@ -57,6 +57,13 @@ create table if not exists messages (
   unique (interview_id, client_msg_id)
 );
 
+-- Columns added after the first setup. "add column if not exists" keeps existing data.
+alter table messages add column if not exists metrics jsonb;          -- response time, later voice
+alter table interviews add column if not exists session_key text;      -- refresh resumes, closed tab does not
+alter table interviews add column if not exists environment_check jsonb;
+alter table interviews add column if not exists consented_at timestamptz;
+alter table interviews add column if not exists consent_version text;
+
 create table if not exists salary_bands (
   role     text not null,
   level    text not null check (level in ('fresher', '0-2', '2-4', '4-6')),
@@ -86,8 +93,10 @@ create table if not exists flags (
 );
 
 -- Saves a candidate message. Sending the same client_msg_id twice returns the first one.
+drop function if exists add_candidate_message(uuid, text, text, text);
 create or replace function add_candidate_message(
-  p_interview uuid, p_content text, p_client_msg_id text, p_input_mode text
+  p_interview uuid, p_content text, p_client_msg_id text, p_input_mode text,
+  p_metrics jsonb default null
 ) returns messages language plpgsql set search_path = public as $$
 declare
   result messages;
@@ -104,12 +113,13 @@ begin
     raise exception 'interview is not in progress';
   end if;
 
-  insert into messages (interview_id, seq, sender, content, question_id, input_mode, client_msg_id)
+  insert into messages
+    (interview_id, seq, sender, content, question_id, input_mode, client_msg_id, metrics)
   select p_interview,
          coalesce(max(m.seq), 0) + 1,
          'candidate', p_content,
          (select question_id from interviews where id = p_interview),
-         p_input_mode, p_client_msg_id
+         p_input_mode, p_client_msg_id, p_metrics
     from messages m where m.interview_id = p_interview
   returning * into result;
   return result;
@@ -164,9 +174,9 @@ alter table flags        enable row level security;
 grant usage on schema public to service_role;
 grant all on candidates, interviews, messages, salary_bands, scorecards, flags to service_role;
 grant usage, select on all sequences in schema public to service_role;
-revoke execute on function add_candidate_message(uuid, text, text, text) from public, anon, authenticated;
+revoke execute on function add_candidate_message(uuid, text, text, text, jsonb) from public, anon, authenticated;
 revoke execute on function save_agent_turn(uuid, bigint, text, text, text, text, text) from public, anon, authenticated;
-grant execute on function add_candidate_message(uuid, text, text, text) to service_role;
+grant execute on function add_candidate_message(uuid, text, text, text, jsonb) to service_role;
 grant execute on function save_agent_turn(uuid, bigint, text, text, text, text, text) to service_role;
 
 -- Private storage for resume PDFs (5 MB limit).

@@ -116,7 +116,12 @@ class Database:
         return self._select("messages", interview_id=f"eq.{interview_id}", order="seq")
 
     def add_candidate_message(
-        self, interview_id: str, content: str, client_msg_id: str, input_mode: str = "text"
+        self,
+        interview_id: str,
+        content: str,
+        client_msg_id: str,
+        input_mode: str = "text",
+        metrics: dict | None = None,
     ) -> dict:
         return self._send(
             "POST",
@@ -126,6 +131,7 @@ class Database:
                 "p_content": content,
                 "p_client_msg_id": client_msg_id,
                 "p_input_mode": input_mode,
+                "p_metrics": metrics,
             },
         ).json()
 
