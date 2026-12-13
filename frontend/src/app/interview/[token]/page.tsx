@@ -5,13 +5,16 @@ import { use, useEffect, useState } from "react";
 import { api, errorText } from "@/lib/api";
 
 import { CandidateForm } from "./candidate-form";
+import { Chat } from "./chat";
 
 export type State = {
-  step: "consent" | "form" | "ready" | "closed";
+  step: "consent" | "form" | "ready" | "interview" | "elsewhere" | "closed";
   name: string;
   company: string;
   role: string;
   consent: { version: string; points: string[] };
+  messages: { sender: "agent" | "candidate"; content: string; client_msg_id: string | null }[];
+  input: "text" | "salary" | null;
 };
 
 export default function InterviewPage({ params }: PageProps<"/interview/[token]">) {
@@ -21,12 +24,43 @@ export default function InterviewPage({ params }: PageProps<"/interview/[token]"
   const [agreed, setAgreed] = useState(false);
   const [declined, setDeclined] = useState(false);
   const [error, setError] = useState("");
+  const [sessionKey, setSessionKey] = useState("");
+  const [resumed, setResumed] = useState(false);
+  const [starting, setStarting] = useState(false);
+  // Kept only in this tab: a refresh finds it again, a closed tab loses it.
+  const storageKey = `interviewSession:${token}`;
 
   useEffect(() => {
-    api<State>(url)
-      .then(setState)
+    const saved = sessionStorage.getItem(storageKey) ?? "";
+    api<State>(url, { headers: { "X-Session-Key": saved } })
+      .then((loaded) => {
+        setSessionKey(saved);
+        setResumed(loaded.step === "interview");
+        setState(loaded);
+      })
       .catch((e) => setError(errorText(e)));
-  }, [url]);
+  }, [url, storageKey]);
+
+  async function start() {
+    setError("");
+    setStarting(true);
+    const key = sessionKey || crypto.randomUUID();
+    sessionStorage.setItem(storageKey, key);
+    setSessionKey(key);
+    try {
+      setState(
+        await api<State>(`${url}/start`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_key: key }),
+        }),
+      );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setStarting(false);
+    }
+  }
 
   async function giveConsent() {
     setError("");
@@ -101,12 +135,44 @@ export default function InterviewPage({ params }: PageProps<"/interview/[token]"
       {state.step === "form" && <CandidateForm url={`${url}/form`} onDone={setState} />}
 
       {state.step === "ready" && (
+        <section className="mt-6">
+          <p>
+            Thank you, your details are saved. The interview takes about 15 minutes, in one go.
+          </p>
+          <p className="mt-3">
+            Keep this tab open until the end. Refreshing is fine, but if you close the tab you cannot
+            continue.
+          </p>
+          <button
+            onClick={start}
+            disabled={starting}
+            className="mt-4 rounded bg-zinc-900 px-4 py-2 text-white disabled:opacity-50"
+          >
+            {starting ? "Starting…" : "Start the interview"}
+          </button>
+        </section>
+      )}
+
+      {(state.step === "interview" || state.messages.length > 0) && (
+        <Chat
+          url={url}
+          sessionKey={sessionKey}
+          state={state}
+          onState={setState}
+          resumed={resumed}
+        />
+      )}
+
+      {state.step === "elsewhere" && (
         <p className="mt-6">
-          Thank you, your details are saved. The interview chat is not available yet.
+          This interview was started in another tab and cannot be continued here. If you closed that
+          tab, please contact HR.
         </p>
       )}
 
-      {state.step === "closed" && <p className="mt-6">This interview has ended.</p>}
+      {state.step === "closed" && state.messages.length === 0 && (
+        <p className="mt-6">This interview has ended.</p>
+      )}
       {alert}
     </main>
   );

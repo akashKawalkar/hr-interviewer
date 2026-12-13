@@ -5,40 +5,9 @@ import { FormEvent, useState } from "react";
 import { api, errorText } from "@/lib/api";
 
 import type { State } from "./page";
+import { SalaryInput, toRupees } from "./salary-input";
 
 const field = "mt-1 w-full rounded border border-zinc-300 px-3 py-2";
-const rupees = new Intl.NumberFormat("en-IN", {
-  style: "currency",
-  currency: "INR",
-  maximumFractionDigits: 0,
-});
-
-/** Salaries are typed in lakhs and sent as rupees. */
-const toRupees = (lakhs: string) => Math.round(Number(lakhs) * 100_000);
-
-function SalaryInput({ name, label, min }: { name: string; label: string; min: number }) {
-  const [lakhs, setLakhs] = useState("");
-  return (
-    <label className="block">
-      {label} (lakhs per year)
-      <input
-        name={name}
-        type="number"
-        required
-        min={min}
-        max={1000}
-        step="0.01"
-        value={lakhs}
-        onChange={(e) => setLakhs(e.target.value)}
-        className={field}
-      />
-      <span className="text-sm text-zinc-500">
-        {lakhs ? `${rupees.format(toRupees(lakhs))} per year` : "For example, 12.5"}
-      </span>
-    </label>
-  );
-}
-
 export function CandidateForm({ url, onDone }: { url: string; onDone: (state: State) => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);

@@ -4,6 +4,7 @@ from pdf_helpers import blank_pdf, text_pdf
 
 from app.config import Settings, get_settings
 from app.db import DatabaseError, get_db
+from app.llm import get_llm
 from app.main import app
 
 PASS = {"X-HR-Passcode": "letmein"}
@@ -45,7 +46,7 @@ class FakeDatabase:
 
     def create_interview(self, candidate_id):
         self.interview = {"id": "i1", "candidate_id": candidate_id, "token": "tok"}
-        self.interview |= {"status": "invited", "consented_at": None}
+        self.interview |= {"status": "invited", "consented_at": None, "stated": {}}
         return self.interview
 
     def get_interview_by_token(self, token):
@@ -70,6 +71,7 @@ def db():
 @pytest.fixture
 def client(db):
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_llm] = lambda: None  # these tests never reach the AI
     app.dependency_overrides[get_settings] = lambda: Settings(
         _env_file=None, hr_passcode="letmein"
     )

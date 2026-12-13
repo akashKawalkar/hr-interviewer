@@ -1,17 +1,22 @@
-"""Endpoints behind the candidate's private link: consent first, then the form."""
+"""Endpoints behind the candidate's private link: consent, form, then the interview."""
 
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from app import engine
 from app.content import Consent, get_consent, get_content
 from app.db import Database, get_db
+from app.llm import LLM, get_llm
 
 router = APIRouter(prefix="/api/interview/{token}")
 
 Db = Annotated[Database, Depends(get_db)]
+Ai = Annotated[LLM, Depends(get_llm)]
+# Kept in the browser tab: a refresh sends it again, a new tab does not have it.
+Key = Annotated[str, Header(alias="X-Session-Key")]
 MAX_CTC = 100_000_000  # catches rupees typed where lakhs were asked for
 
 
@@ -25,16 +30,31 @@ def find(token: str, db: Db) -> tuple[dict, dict]:
 Found = Annotated[tuple[dict, dict], Depends(find)]
 
 
+class ChatMessage(BaseModel):
+    """Only what the candidate may see."""
+
+    sender: Literal["agent", "candidate"]
+    content: str
+    client_msg_id: str | None
+
+
 class State(BaseModel):
-    step: Literal["consent", "form", "ready", "closed"]
+    step: Literal["consent", "form", "ready", "interview", "elsewhere", "closed"]
     name: str
     company: str
     role: str
     consent: Consent
+    messages: list[ChatMessage] = []
+    input: Literal["text", "salary"] | None = None  # what the chat should ask for
 
 
-def state_of(interview: dict, candidate: dict) -> State:
-    if interview["status"] in ("completed", "abandoned"):
+def state_of(
+    interview: dict, candidate: dict, messages: list[dict] | None = None, key: str = ""
+) -> State:
+    same_tab = bool(key) and key == interview.get("session_key")
+    if interview["status"] == "in_progress":
+        step = "interview" if same_tab else "elsewhere"
+    elif interview["status"] != "invited":
         step = "closed"
     elif not interview["consented_at"]:
         step = "consent"
@@ -43,18 +63,41 @@ def state_of(interview: dict, candidate: dict) -> State:
     else:
         step = "ready"
     company = get_content().company
-    return State(
+    state = State(
         step=step,
         name=candidate["name"],
         company=company.name,
         role=candidate["role"],
         consent=get_consent(),
     )
+    if same_tab and messages:
+        state.messages = [ChatMessage(**m) for m in messages]
+        if step == "interview":
+            state.input = "salary" if interview["stage"] == "salary" else "text"
+    return state
+
+
+def catch_up(db: Database, llm: LLM, interview: dict, candidate: dict, key: str) -> State:
+    """Says whatever the interviewer still owes, then returns the chat."""
+    messages = []
+    if key and key == interview.get("session_key"):
+        messages = db.list_messages(interview["id"])
+        owed = interview["status"] == "in_progress" and (
+            not messages or messages[-1]["sender"] == "candidate"
+        )
+        if owed:
+            if messages:
+                engine.answer(db, llm, interview, candidate, messages)
+            else:
+                engine.greet(db, interview, candidate)
+            interview = db.get_interview(interview["id"])
+            messages = db.list_messages(interview["id"])
+    return state_of(interview, candidate, messages, key)
 
 
 @router.get("")
-def read_state(found: Found) -> State:
-    return state_of(*found)
+def read_state(found: Found, db: Db, llm: Ai, key: Key = "") -> State:
+    return catch_up(db, llm, *found, key)
 
 
 class Agreement(BaseModel):
@@ -104,3 +147,81 @@ def submit_form(form: CandidateForm, found: Found, db: Db) -> State:
     }
     candidate = db.update_candidate(candidate["id"], changes)
     return state_of(interview, candidate)
+
+
+class Start(BaseModel):
+    session_key: str = Field(min_length=16, max_length=100)
+
+
+@router.post("/start")
+def start(body: Start, found: Found, db: Db, llm: Ai) -> State:
+    interview, candidate = found
+    step = state_of(interview, candidate, key=body.session_key).step
+    if step == "ready":
+        interview = db.update_interview(
+            interview["id"], {"status": "in_progress", "session_key": body.session_key}
+        )
+    elif step != "interview":
+        raise HTTPException(409, "This interview cannot be started.")
+    return catch_up(db, llm, interview, candidate, body.session_key)
+
+
+class Salary(BaseModel):
+    """Annual INR."""
+
+    current_ctc: int = Field(ge=0, le=MAX_CTC)
+    expected_ctc: int = Field(gt=0, le=MAX_CTC)
+
+
+class Answer(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    client_msg_id: str = Field(min_length=1, max_length=100)
+    text: str = Field(default="", max_length=4000)
+    salary: Salary | None = None
+    first_key_ms: int | None = Field(default=None, ge=0)
+    response_ms: int | None = Field(default=None, ge=0)
+
+
+@router.post("/messages")
+def send_message(body: Answer, found: Found, db: Db, llm: Ai, key: Key = "") -> State:
+    interview, candidate = found
+    step = state_of(interview, candidate, key=key).step
+    if step == "closed":  # a resend after the last reply was lost
+        return catch_up(db, llm, interview, candidate, key)
+    if step != "interview":
+        raise HTTPException(409, "This interview is not open in this tab.")
+
+    messages = db.list_messages(interview["id"])
+    if not messages or messages[-1]["sender"] == "candidate":
+        # An earlier message still needs its reply. Give that first; the page keeps this draft.
+        return catch_up(db, llm, interview, candidate, key)
+    if any(m["client_msg_id"] == body.client_msg_id for m in messages):
+        return state_of(interview, candidate, messages, key)
+
+    if interview["stage"] == "salary":
+        if not body.salary:
+            raise HTTPException(422, "Enter your salary figures in the boxes.")
+        figures = body.salary
+        content = (
+            f"Current salary: INR {figures.current_ctc:,} per year. "
+            f"Expected salary: INR {figures.expected_ctc:,} per year."
+        )
+        stated = interview["stated"] | figures.model_dump()
+        interview = db.update_interview(interview["id"], {"stated": stated})
+    elif body.text:
+        content = body.text
+    else:
+        raise HTTPException(422, "Type an answer first.")
+
+    db.add_candidate_message(
+        interview["id"],
+        content,
+        body.client_msg_id,
+        metrics={
+            "first_key_ms": body.first_key_ms,
+            "response_ms": body.response_ms,
+            "think_seconds": interview["stated"].get("think_seconds"),
+        },
+    )
+    return catch_up(db, llm, interview, candidate, key)

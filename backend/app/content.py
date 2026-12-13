@@ -34,6 +34,8 @@ class Question(BaseModel):
     stage: Stage
     text: str
     competencies: list[str] = []
+    think_seconds: int = 15  # thinking time it deserves, to compare pauses like with like
+    challenge: bool = False  # may carry the one gentle challenge
 
 
 class Consent(BaseModel):
