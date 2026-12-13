@@ -5,6 +5,7 @@ GeminiLLM or ClaudeLLM.
 """
 
 import json
+import re
 import time
 from functools import lru_cache
 from typing import Literal, Protocol
@@ -16,6 +17,23 @@ from pydantic import BaseModel, ValidationError
 from app.config import get_settings
 
 RETRY_STATUSES = {429, 500, 502, 503, 504}
+# Pro and 2.5 models answer 400 to the "minimal" thinking level.
+MINIMAL_THINKING = re.compile(r"gemini-3(\.\d+)?-flash")
+# Claude models that accept `effort`. Older ones (Sonnet 4.5, Haiku 4.5) answer 400.
+EFFORT_MODELS = (
+    "claude-opus-4-5",
+    "claude-opus-4-6",
+    "claude-opus-4-7",
+    "claude-opus-4-8",
+    "claude-opus-5",
+    "claude-sonnet-4-6",
+    "claude-sonnet-5",
+    "claude-haiku-5",
+    "claude-fable-",
+    "claude-mythos-5",
+)
+# Claude models that accept server-side refusal fallbacks.
+FALLBACK_MODELS = ("claude-opus-5", "claude-sonnet-5-5", "claude-fable-", "claude-mythos-5")
 
 
 class LLMError(Exception):
@@ -93,8 +111,7 @@ class GeminiLLM:
                 {"role": "model" if m.role == "assistant" else "user", "parts": [{"text": m.text}]}
                 for m in messages
             ],
-            # The lowest setting. It gave zero thought tokens on both default models.
-            "generationConfig": {"thinkingConfig": {"thinkingLevel": "minimal"}},
+            "generationConfig": {},
         }
         if json_schema:
             body["generationConfig"] |= {
@@ -121,13 +138,23 @@ class GeminiLLM:
                 time.sleep(2**attempt)
             # The first try uses the main model, later tries use the backup.
             model = self._models[min(attempt, 1)]
+            if MINIMAL_THINKING.match(model):
+                # The lowest setting. It gave zero thought tokens on both default models.
+                thinking = {"thinkingConfig": {"thinkingLevel": "minimal"}}
+            else:
+                thinking = {}
+            payload = body | {"generationConfig": body["generationConfig"] | thinking}
             try:
-                response = self._http.post(f"/models/{model}:generateContent", json=body)
+                response = self._http.post(f"/models/{model}:generateContent", json=payload)
             except httpx.HTTPError as error:
                 problem = f"cannot reach the AI service ({type(error).__name__})"
                 continue
             if response.status_code == 200:
-                return response.json()
+                try:
+                    return response.json()
+                except ValueError:  # e.g. a proxy's HTML page
+                    problem = "the AI service sent an unreadable answer"
+                    continue
             problem = f"the AI service answered HTTP {response.status_code}"
             # A retired model answers 404; the backup may still work.
             retired = response.status_code == 404 and model != self._models[1]
@@ -138,8 +165,12 @@ class GeminiLLM:
     @staticmethod
     def _parse(data: dict) -> Reply:
         try:
-            parts = data["candidates"][0]["content"]["parts"]
-        except (KeyError, IndexError) as error:
+            candidate = data["candidates"][0]
+            reason = candidate.get("finishReason", "STOP")
+            if reason != "STOP":
+                raise LLMError(f"the AI did not finish its answer ({reason})")
+            parts = candidate["content"]["parts"]
+        except (KeyError, IndexError, TypeError, AttributeError) as error:
             raise LLMError("the AI gave no answer (it may have been blocked)") from error
         text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
         calls = [
@@ -150,6 +181,33 @@ class GeminiLLM:
         if not text.strip() and not calls:
             raise LLMError("the AI gave an empty answer")
         return Reply(text=text.strip(), tool_calls=calls)
+
+
+def _has_open_object(node: object) -> bool:
+    """True if a schema has a dictionary field, which Claude could only return empty."""
+    if not isinstance(node, dict):
+        return False
+    extra = node.get("additionalProperties")
+    if node.get("type") == "object":
+        if extra is None and "properties" not in node:
+            return True
+        if extra is not None and extra is not False:
+            return True
+    children = [node.get("items")]
+    for key in ("properties", "$defs"):
+        children += node.get(key, {}).values()
+    for key in ("anyOf", "oneOf", "allOf", "prefixItems"):
+        children += node.get(key, [])
+    return any(_has_open_object(child) for child in children)
+
+
+def _claude_schema(schema: dict) -> dict:
+    if _has_open_object(schema):
+        raise LLMError("Claude cannot fill a dictionary field; use a list of key/value objects")
+    try:
+        return anthropic.transform_schema(schema)
+    except ValueError as error:
+        raise LLMError(f"Claude cannot use this response schema: {error}") from error
 
 
 class ClaudeLLM:
@@ -172,12 +230,16 @@ class ClaudeLLM:
         if history and history[0]["role"] == "assistant":
             # Claude expects the conversation to open with the user; ours opens with a greeting.
             history.insert(0, {"role": "user", "content": "(The interview begins.)"})
+        if history and history[-1]["role"] == "assistant":
+            # A closing assistant turn would be a prefill, which newer models reject.
+            history.append({"role": "user", "content": "(Continue.)"})
 
-        output_config: dict = {"effort": "low"}
+        output_config: dict = {}
+        if self._model.startswith(EFFORT_MODELS):
+            output_config["effort"] = "low"
         request: dict = {"model": self._model, "max_tokens": 16000, "messages": history}
         if json_schema:
-            schema = anthropic.transform_schema(json_schema)
-            output_config["format"] = {"type": "json_schema", "schema": schema}
+            output_config["format"] = {"type": "json_schema", "schema": _claude_schema(json_schema)}
         if tools:
             # Some Claude models reject a forced tool choice, so ask for it in words.
             system += "\n\nAnswer by calling one of the provided tools."
@@ -187,13 +249,13 @@ class ClaudeLLM:
             ]
         if self._model.startswith("claude-haiku"):
             request["thinking"] = {"type": "disabled"}
-        else:
-            # Larger models cannot switch thinking off; low effort keeps it short.
+        if self._model.startswith(FALLBACK_MODELS):
             # If Claude declines a request, let the API retry it on a fallback model.
             request["betas"] = ["server-side-fallback-2026-07-01"]
             request["fallbacks"] = "default"
         request["system"] = system
-        request["output_config"] = output_config
+        if output_config:
+            request["output_config"] = output_config
 
         try:
             client = self._client.with_options(max_retries=attempts - 1)

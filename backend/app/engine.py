@@ -9,8 +9,10 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app import salary
 from app.content import STAGES, Question, get_content
 from app.db import Database
+from app.guardrails import has_prohibited_topic
 from app.llm import LLM, LLMError, Message
 
 NO_EXTRAS_AFTER_MINUTES = 12  # no more follow-ups or challenge
@@ -147,19 +149,81 @@ word from it. Describe behaviour, not personality. An empty list is fine.
 </resume>"""
 
 
-def _ask_ai(llm: LLM, system: str, messages: list[dict]) -> Turn | None:
+def _ask_ai(llm: LLM, system: str, messages: list[dict], attempts: int) -> Turn | None:
     history = [
         Message(role="assistant" if m["sender"] == "agent" else "user", text=m["content"])
         for m in messages
     ]
     try:
-        turn = llm.generate(system, history, json_schema=Turn.model_json_schema(), attempts=3).parse(
+        turn = llm.generate(system, history, json_schema=Turn.model_json_schema(), attempts=attempts).parse(
             Turn
         )
     except LLMError as error:
         logging.getLogger("uvicorn.error").warning("AI turn failed, using script: %s", error)
         return None
     return turn
+
+
+def _resolve_turn(
+    turn: Turn | None, allowed: list[Move], upcoming: Question | None, candidate: dict
+) -> tuple[Move, str, str]:
+    """Picks the next move, source and message text for a turn (or scripted fallback)."""
+    move: Move = "next"
+    source = "script"
+    if turn and turn.move in allowed and (turn.question.strip() or not upcoming):
+        move, source = turn.move, "llm"
+    if turn and turn.evasive and move == "next" and "follow_up" in allowed:
+        move, source = "follow_up", "script"
+    if turn and move == "next" and "next" not in allowed:
+        move = "challenge" if turn.answered and not turn.evasive else "follow_up"
+        source = "script"
+
+    if source == "llm" and turn:
+        text = f"{turn.acknowledgement.strip()} {turn.question.strip() if upcoming else ''}".strip()
+    elif move == "follow_up":
+        text = SCRIPTED_FOLLOW_UP
+    elif move == "challenge":
+        text = SCRIPTED_CHALLENGE
+    elif upcoming:
+        text = f"Thank you. {upcoming.text}"
+    else:
+        text = ""
+    if not text:
+        text = (
+            f"Thank you for your time today, {first_name(candidate)}. That is the end of the "
+            "interview, and the HR team will be in touch."
+        )
+    return move, source, text
+
+
+def _check_salary(
+    db: Database, interview: dict, candidate: dict, stated: dict, message_id: int
+) -> None:
+    """Flags expected_ctc if outside the configured band or if no band exists."""
+    expected = stated.get("expected_ctc")
+    if expected is None:
+        return
+    if any(
+        f["message_id"] == message_id and f["type"] == "salary_out_of_band"
+        for f in db.list_flags(interview["id"])
+    ):
+        return
+    level = salary.level_for(float(candidate["experience_years"]))
+    band = db.get_band(candidate["role"], level)
+    if not band:
+        evidence = (
+            f"Expected INR {expected:,}/yr ({candidate['role']}, {level}); "
+            "no salary band is configured."
+        )
+        db.add_flag(interview["id"], "salary_out_of_band", evidence, message_id)
+        return
+    direction = salary.compare(expected, band["min_ctc"], band["max_ctc"])
+    if direction != "within":
+        evidence = (
+            f"Expected INR {expected:,}/yr is {direction} band "
+            f"INR {band['min_ctc']:,}-{band['max_ctc']:,}/yr ({candidate['role']}, {level})."
+        )
+        db.add_flag(interview["id"], "salary_out_of_band", evidence, message_id)
 
 
 def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: list[dict]) -> None:
@@ -178,36 +242,26 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
         if current.challenge and "challenged" not in stated:
             allowed = ["follow_up", "challenge"]  # the one challenge is due: no moving on yet
 
+    if current.stage == "salary":
+        _check_salary(db, interview, candidate, stated, last["id"])
+
     turn = None
     if current.stage != "salary":  # the salary reply is scripted, so nothing is ever negotiated
-        turn = _ask_ai(llm, _system_prompt(candidate, current, upcoming, allowed), messages)
-
-    move: Move = "next"
-    source = "script"
-    think_seconds = upcoming.think_seconds if upcoming else 0
-    if turn and turn.move in allowed and (turn.question.strip() or not upcoming):
-        move, source = turn.move, "llm"
-    if turn and turn.evasive and move == "next" and "follow_up" in allowed:
-        move, source = "follow_up", "script"
-    if turn and move == "next" and "next" not in allowed:
-        move = "challenge" if turn.answered and not turn.evasive else "follow_up"
-        source = "script"
-
-    if source == "llm":
-        text = f"{turn.acknowledgement.strip()} {turn.question.strip() if upcoming else ''}".strip()
-    elif move == "follow_up":
-        text = SCRIPTED_FOLLOW_UP
-    elif move == "challenge":
-        text = SCRIPTED_CHALLENGE
-    elif upcoming:
-        text = f"Thank you. {upcoming.text}"
+        system = _system_prompt(candidate, current, upcoming, allowed)
+        # The second call gets one try only, so the reply stays within the request time limit.
+        for attempts in (3, 1):
+            candidate_turn = _ask_ai(llm, system, messages, attempts)
+            move, source, text = _resolve_turn(candidate_turn, allowed, upcoming, candidate)
+            if source != "llm" or not has_prohibited_topic(text, candidate["name"]):
+                turn = candidate_turn
+                break
+            logging.getLogger("uvicorn.error").warning("AI reply hit prohibited topic; retrying")
+        else:
+            move, source, text = _resolve_turn(None, allowed, upcoming, candidate)
     else:
-        text = ""
-    if not text:
-        text = (
-            f"Thank you for your time today, {first_name(candidate)}. That is the end of the "
-            "interview, and the HR team will be in touch."
-        )
+        move, source, text = _resolve_turn(None, allowed, upcoming, candidate)
+
+    think_seconds = upcoming.think_seconds if upcoming else 0
 
     # The salary question is always put in our own words.
     if move == "next" and upcoming and upcoming.stage == "salary":
@@ -217,10 +271,10 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
         question, status = upcoming or current, "in_progress" if upcoming else "completed"
     else:
         question, status = current, "in_progress"
-        think_seconds = turn.think_seconds if source == "llm" else current.think_seconds
+        think_seconds = turn.think_seconds if source == "llm" and turn else current.think_seconds
 
     if turn:
-        _record(db, interview, stated, current, last, turn, asked)
+        _record(db, interview, stated, current, last, turn, asked, candidate["name"])
     if move == "challenge":
         stated["challenged"] = current.id
     stated["think_seconds"] = think_seconds
@@ -246,13 +300,17 @@ def _record(
     last: dict,
     turn: Turn,
     asked: int,
+    candidate_name: str,
 ) -> None:
-    """Keeps quoted observations, and flags an answer still evasive after its follow-up."""
+    """Keeps clean quoted observations, and flags an answer still evasive after its follow-up."""
     observations = [o for o in stated.get("observations", []) if o["message_id"] != last["id"]]
     observations += [
         o.model_dump() | {"message_id": last["id"]}
         for o in turn.observations[:2]
-        if o.quote.strip() and o.quote in last["content"]  # only real quotes are kept
+        if o.quote.strip()
+        and o.quote in last["content"]  # only real quotes are kept
+        and not has_prohibited_topic(o.quote, candidate_name)
+        and not has_prohibited_topic(o.note, candidate_name)
     ]
     stated["observations"] = observations
 

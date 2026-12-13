@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_backup_model: str = "gemini-3.5-flash"
 
+    @field_validator("llm_provider", mode="before")
+    @classmethod
+    def tidy_provider(cls, name: str) -> str:
+        """Accept "Claude" as well as "claude"; a blank line means the default."""
+        return name.strip().lower() or "gemini"
+
     @field_validator("supabase_url")
     @classmethod
     def keep_base_url(cls, url: str) -> str:

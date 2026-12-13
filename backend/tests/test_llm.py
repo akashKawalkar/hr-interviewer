@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 from pydantic import BaseModel
@@ -71,3 +73,35 @@ def test_backup_model_is_used_when_the_main_one_fails(status, monkeypatch):
     model = GeminiLLM("key", "main", client, backup_model="backup")
     assert model.generate("sys", HELLO).text == "ok"
     assert seen == ["/models/main:generateContent", "/models/backup:generateContent"]
+
+
+@pytest.mark.parametrize(
+    "name, minimal",
+    [("gemini-3.5-flash-lite", True), ("gemini-3.1-pro-preview", False), ("gemini-2.5-flash", False)],
+)
+def test_minimal_thinking_is_only_sent_to_models_that_take_it(name, minimal):
+    sent = []
+
+    def handle(request):
+        sent.append(json.loads(request.content))
+        return answer({"text": "ok"})
+
+    client = httpx.Client(transport=httpx.MockTransport(handle), base_url="http://test")
+    GeminiLLM("key", name, client).generate("sys", HELLO)
+    assert ("thinkingConfig" in sent[0]["generationConfig"]) is minimal
+
+
+def test_unreadable_answer_is_retried_then_an_llm_error(monkeypatch):
+    page = httpx.Response(200, text="<html>sign in</html>")
+    model, calls = make([page, page], monkeypatch)
+    with pytest.raises(LLMError):
+        model.generate("sys", HELLO)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("reason", ["MAX_TOKENS", "SAFETY"])
+def test_unfinished_answer_is_an_llm_error(reason, monkeypatch):
+    cut = {"finishReason": reason, "content": {"parts": [{"text": "Tell me ab"}]}}
+    model, _ = make([httpx.Response(200, json={"candidates": [cut]})], monkeypatch)
+    with pytest.raises(LLMError):
+        model.generate("sys", HELLO)
