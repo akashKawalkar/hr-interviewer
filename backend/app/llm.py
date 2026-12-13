@@ -1,7 +1,7 @@
 """The only module that talks to an AI provider.
 
 The rest of the app uses Message, Tool and Reply. LLM_PROVIDER in backend/.env picks
-GeminiLLM or ClaudeLLM.
+GeminiLLM, ClaudeLLM or, for local testing, ClaudeCodeLLM (in llm_claude_code.py).
 """
 
 import json
@@ -283,6 +283,10 @@ class ClaudeLLM:
 @lru_cache
 def get_llm() -> LLM:
     settings = get_settings()
+    if settings.llm_provider == "claude_code":
+        from app.llm_claude_code import ClaudeCodeLLM  # it imports from this module
+
+        return ClaudeCodeLLM(settings.claude_model, settings.value("CLAUDE_CODE_PATH"))
     if settings.llm_provider == "claude":
         return ClaudeLLM(settings.value("ANTHROPIC_API_KEY"), settings.claude_model)
     return GeminiLLM(

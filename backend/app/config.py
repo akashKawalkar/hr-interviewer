@@ -19,10 +19,11 @@ class Settings(BaseSettings):
         env_file=ENV_FILE, extra="ignore", str_strip_whitespace=True
     )
 
-    llm_provider: Literal["gemini", "claude"] = "gemini"
+    llm_provider: Literal["gemini", "claude", "claude_code"] = "gemini"
     gemini_api_key: SecretStr = SecretStr("")
     anthropic_api_key: SecretStr = SecretStr("")
     claude_model: str = "claude-opus-5-5"
+    claude_code_path: str = ""  # only if the program is not found by itself
     supabase_url: str = ""
     supabase_secret_key: SecretStr = SecretStr("")
     hr_passcode: SecretStr = SecretStr("")
@@ -51,6 +52,8 @@ class Settings(BaseSettings):
         required = list(REQUIRED)
         if self.llm_provider == "claude":
             required[required.index("GEMINI_API_KEY")] = "ANTHROPIC_API_KEY"
+        elif self.llm_provider == "claude_code":
+            required.remove("GEMINI_API_KEY")  # it uses the signed-in program
         return [name for name in required if not self.value(name)]
 
     @property
