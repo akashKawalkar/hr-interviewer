@@ -7,3 +7,6 @@ anthropic==2.20.0
 pyyaml==6.0.3
 pypdf==7.3.1
 python-multipart==0.0.34
+kokoro-onnx==0.6.1
+onnxruntime==1.32.0
+numpy==2.5.5

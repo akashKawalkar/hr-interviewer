@@ -1,8 +1,8 @@
 # HR Interviewer Agent
 
 Runs the HR round for freshers and candidates with 0–6 years of experience. HR uploads a resume
-and sends the candidate a link. The candidate fills in a short form and chats with an AI
-interviewer. HR then gets a scorecard, flags with evidence and a salary band check, and makes
+and sends the candidate a link. The candidate fills in a short form and talks with an AI
+interviewer (typing also works). HR then gets a scorecard, flags with evidence and a salary band check, and makes
 the final decision.
 
 - **Screens:** Next.js and Tailwind (`frontend/`)
@@ -10,15 +10,19 @@ the final decision.
   database and the AI.
 - **Data:** Supabase (Postgres and file storage)
 - **AI:** Gemini or Claude
+- **Voice:** Kokoro (speaks, on your computer), Smart Turn (notices you have finished, on your
+  computer), Silero (detects speech, in the browser), Groq Whisper (speech to text, online)
 
 ## Setup
 
 You need Python 3.12, Node.js 20.9 or newer and a free [Supabase](https://supabase.com) project.
 
 1. **Database.** In Supabase, open the SQL editor, paste all of `schema.sql` and run it. It also
-   adds example salary bands: replace them with your own.
+   adds example salary bands: replace them with your own. It also creates the private storage
+   for resumes and voice recordings.
 2. **Keys.** Copy `backend/.env.example` to `backend/.env` and fill it in. Choose your AI with
-   `LLM_PROVIDER` (`gemini` or `claude`) and give that provider's key. Choose any HR passcode.
+   `LLM_PROVIDER` (`gemini` or `claude`) and give that provider's key. Choose any HR passcode. For voice, add a free
+   [Groq](https://console.groq.com/keys) key as `GROQ_API_KEY`.
 3. **Backend** (Windows):
 
    ```
@@ -27,10 +31,11 @@ You need Python 3.12, Node.js 20.9 or newer and a free [Supabase](https://supaba
    .venv\Scripts\python -m pip install -r requirements.txt
    .venv\Scripts\python check_keys.py
    .venv\Scripts\python check_db.py
+   .venv\Scripts\python get_models.py
    .venv\Scripts\python -m uvicorn app.main:app --port 8000
    ```
 
-   On macOS or Linux, use `.venv/bin/python` in place of `.venv\Scripts\python`.
+   `get_models.py` downloads the voice models (about 130 MB) once. On macOS or Linux, use `.venv/bin/python` in place of `.venv\Scripts\python`.
 4. **Screens**, in a second terminal:
 
    ```
@@ -46,8 +51,8 @@ its scripts on other addresses.
 
 1. Go to <http://localhost:3000/hr> and enter your passcode.
 2. Add a candidate with a resume PDF (with selectable text, up to 5 MB) and copy the interview link.
-3. Open the link, give consent, fill in the form and answer the questions. A refresh is fine, but
-   closing the tab ends the interview.
+3. Open the link, give consent, fill in the form and answer the questions. Use Chrome or Edge on
+   a computer, with a microphone. A refresh is fine, but closing the tab ends the interview.
 4. Back on the HR page, open the candidate. Review any flags, record the decision and export it.
 
 ## What the AI does and does not do
@@ -61,8 +66,18 @@ its scripts on other addresses.
 
 Edit the questions, competencies, company profile and consent text in `backend/app/content/`.
 
+## Your own voice for the interviewer
+
+A recording placed in `backend/voice_lines/` is played instead of the generated voice. The file
+name comes from the exact sentence; `app.voice.tts.line_file` gives it.
+
 ## Limits of this demo
 
+- Voice needs a quiet room: other voices nearby cannot be told apart from the candidate's.
+- Chrome and Edge only.
+- The voice is generated on your computer, so a slow one pauses before each question.
+- Kokoro's text processing uses `phonemizer` and `espeak-ng`, which are GPL-3. Check this before
+  shipping the product to others.
 - The ATS export is **mocked**: it downloads a JSON file and sends nothing.
 - HR access is one shared passcode.
 - Use mock candidates only. Free AI tiers may use the data you send them.

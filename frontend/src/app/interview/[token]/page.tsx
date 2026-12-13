@@ -6,6 +6,7 @@ import { api, errorText } from "@/lib/api";
 
 import { CandidateForm } from "./candidate-form";
 import { Chat } from "./chat";
+import { MicCheck } from "./mic-check";
 
 export type State = {
   step: "consent" | "form" | "ready" | "interview" | "elsewhere" | "closed";
@@ -15,6 +16,7 @@ export type State = {
   consent: { version: string; points: string[] };
   messages: { sender: "agent" | "candidate"; content: string; client_msg_id: string | null }[];
   input: "text" | "salary" | null;
+  think_seconds: number;
 };
 
 export default function InterviewPage({ params }: PageProps<"/interview/[token]">) {
@@ -27,6 +29,7 @@ export default function InterviewPage({ params }: PageProps<"/interview/[token]"
   const [sessionKey, setSessionKey] = useState("");
   const [resumed, setResumed] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [micWorks, setMicWorks] = useState(false);
   // Kept only in this tab: a refresh finds it again, a closed tab loses it.
   const storageKey = `interviewSession:${token}`;
 
@@ -137,19 +140,26 @@ export default function InterviewPage({ params }: PageProps<"/interview/[token]"
       {state.step === "ready" && (
         <section className="mt-6">
           <p>
-            Thank you, your details are saved. The interview takes about 15 minutes, in one go.
+            Thank you, your details are saved. The interview takes about 20 minutes, in one go.
+            The interviewer speaks and you answer aloud, so find a quiet place.
           </p>
           <p className="mt-3">
             Keep this tab open until the end. Refreshing is fine, but if you close the tab you cannot
             continue.
           </p>
+          <MicCheck onResult={setMicWorks} />
           <button
             onClick={start}
-            disabled={starting}
+            disabled={starting || !micWorks}
             className="mt-4 rounded bg-zinc-900 px-4 py-2 text-white disabled:opacity-50"
           >
             {starting ? "Starting…" : "Start the interview"}
           </button>
+          {!micWorks && (
+            <button onClick={start} disabled={starting} className="ml-4 text-sm underline">
+              My microphone does not work: start and type
+            </button>
+          )}
         </section>
       )}
 

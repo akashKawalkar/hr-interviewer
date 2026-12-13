@@ -25,6 +25,8 @@ type Notes = {
   has_resume: boolean;
   status: string;
   can_decide: boolean;
+  ended: string | null;
+  candidate_questions: { message_id: number; topic: string; text: string }[];
   decision: {
     final_decision: string;
     decided_by: string;
@@ -71,6 +73,7 @@ type Notes = {
     response_ms: number | null;
     first_key_ms: number | null;
     think_seconds: number | null;
+    spoken: boolean;
   }[];
 };
 
@@ -205,7 +208,8 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
       {back}
       <h1 className="mt-4 text-2xl font-semibold">{notes.name}</h1>
       <p className={muted}>
-        {notes.email} · {notes.role} · {words(notes.status)}
+        {notes.email} · {notes.role} ·{" "}
+        {notes.ended === "no_response" ? "ended: no response" : words(notes.status)}
       </p>
       {notes.has_resume && (
         <button onClick={openResume} className="mt-1 underline">
@@ -389,6 +393,18 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
         ))}
       </section>
 
+      {notes.candidate_questions.length > 0 && (
+        <section className={card}>
+          <h2 className="font-semibold">Questions the candidate asked</h2>
+          {notes.candidate_questions.map((q) => (
+            <p key={q.message_id} className="mt-2">
+              <Quote text={q.text} message={q.message_id} />{" "}
+              <span className={muted}>({words(q.topic)})</span>
+            </p>
+          ))}
+        </section>
+      )}
+
       <section className={card}>
         <h2 className="font-semibold">Impressions</h2>
         <p className={muted}>Behaviour noted in answers. These do not change the scores.</p>
@@ -421,7 +437,7 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
             <p className={muted}>
               {m.sender === "candidate" ? notes.name : "Interviewer"}
               {m.response_ms !== null && ` · answered in ${seconds(m.response_ms)}`}
-              {m.first_key_ms !== null && `, started typing after ${seconds(m.first_key_ms)}`}
+              {m.first_key_ms !== null && `, started ${m.spoken ? "speaking" : "typing"} after ${seconds(m.first_key_ms)}`}
             </p>
             <p className="whitespace-pre-wrap">{m.content}</p>
           </div>

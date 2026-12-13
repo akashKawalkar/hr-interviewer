@@ -30,7 +30,7 @@ def build(candidate: dict, interview: dict, messages: list[dict], flags: list, c
         "current_location",
         "open_to_relocate",
     )
-    done = interview["status"] == "completed"
+    done = interview["status"] in ("completed", "abandoned")  # abandoned: no response
     stale = interview["status"] == "in_progress" and scorecard.is_stale(messages)
     return {
         "name": candidate["name"],
@@ -50,6 +50,8 @@ def build(candidate: dict, interview: dict, messages: list[dict], flags: list, c
             "current_ctc": stated.get("current_ctc"),
             "expected_ctc": stated.get("expected_ctc"),
         },
+        "ended": stated.get("ended"),
+        "candidate_questions": stated.get("candidate_questions", []),
         "verify_answers": _verify_answers(candidate, messages),
         "scorecard": card["data"] if card else None,
         "can_score": (done or stale) and not interview.get("final_decision"),
@@ -81,6 +83,7 @@ def build(candidate: dict, interview: dict, messages: list[dict], flags: list, c
                 "response_ms": (m.get("metrics") or {}).get("response_ms"),
                 "first_key_ms": (m.get("metrics") or {}).get("first_key_ms"),
                 "think_seconds": (m.get("metrics") or {}).get("think_seconds"),
+                "spoken": "voice" in (m.get("metrics") or {}),
             }
             for m in messages
         ],

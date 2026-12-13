@@ -50,7 +50,7 @@ def decide(db: Database, interview: dict, choice: Decision) -> None:
     stale = interview["status"] == "in_progress" and scorecard.is_stale(
         db.list_messages(interview["id"])
     )
-    if interview["status"] != "completed" and not stale:
+    if interview["status"] not in ("completed", "abandoned") and not stale:
         raise HTTPException(409, "The interview is not finished yet.")
     if choice.decision == "proceed":
         waiting = sum(flag["status"] == "open" for flag in db.list_flags(interview["id"]))

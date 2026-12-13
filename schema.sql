@@ -184,6 +184,11 @@ insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_typ
 values ('resumes', 'resumes', false, 5242880, array['application/pdf'])
 on conflict (id) do nothing;
 
+-- Private storage for voice answers (10 MB a file).
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('recordings', 'recordings', false, 10485760, array['audio/wav'])
+on conflict (id) do nothing;
+
 -- Mock salary bands, annual INR. Replace with the real sheet.
 insert into salary_bands (role, level, min_ctc, max_ctc) values
   ('AI Engineer', 'fresher',  600000, 1000000),

@@ -122,7 +122,7 @@ def make_scorecard(
         raise HTTPException(409, "A final decision is already recorded.")
     messages = db.list_messages(interview["id"])
     stale = interview["status"] == "in_progress" and scorecard.is_stale(messages)
-    if interview["status"] != "completed" and not stale:
+    if interview["status"] not in ("completed", "abandoned") and not stale:
         raise HTTPException(
             409,
             f"The interview is not finished. An unfinished one can be scored after "

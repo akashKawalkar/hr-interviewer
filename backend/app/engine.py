@@ -4,6 +4,7 @@ All state is in the database, so a refresh or a failed request can be picked up 
 """
 
 import logging
+import time
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -16,7 +17,19 @@ from app.guardrails import has_prohibited_topic
 from app.llm import LLM, LLMError, Message
 
 # After this, no more follow-ups or challenge. Every main question is still asked.
-NO_EXTRAS_AFTER_MINUTES = 12
+NO_EXTRAS_AFTER_MINUTES = 18
+UNCLEAR_AUDIO = "[unclear audio]"  # too short to be quoted as evidence
+
+# When the candidate asks something instead of answering.
+Topic = Literal["none", "salary_budget", "company", "feedback", "clarify", "other"]
+FIXED_REPLIES = {
+    "salary_budget": "I can't share the budget, but I've noted your question for HR.",
+    "feedback": "I can't say how it's going. A person on the HR team reviews everything.",
+    "other": "The HR team will follow up on that.",
+}
+QUESTIONS_PER_TOPIC = 2
+QUESTIONS_AT_THE_END = 3
+MAX_ASIDES = 8  # after this, a question is treated as an ordinary answer
 
 Move = Literal["follow_up", "challenge", "next"]
 Trait = Literal[
@@ -49,6 +62,8 @@ class Turn(BaseModel):
     question: str
     think_seconds: int
     observations: list[Observation]
+    asked: Topic = "none"
+    question_reply: str = ""
 
 
 def questions_for(candidate: dict) -> list[Question]:
@@ -65,7 +80,7 @@ def greet(db: Database, interview: dict, candidate: dict) -> None:
     company = get_content().company
     text = (
         f"Hello {first_name(candidate)}, I'm the AI interviewer for the {candidate['role']} role "
-        f"at {company.name}. This takes about 15 minutes. There are no trick questions, so take "
+        f"at {company.name}. This takes about 20 minutes. There are no trick questions, so take "
         f"your time.\n\n{question.text}"
     )
     saved = db.save_agent_turn(
@@ -135,6 +150,12 @@ The question they are answering now: "{current.text}"
 {task}
 
 Also return:
+- "asked": did the candidate ask you something? "salary_budget" (pay, budget, benefits), \
+"company" (the company or the role), "feedback" (how they are doing, the result), "clarify" \
+(what you meant, or to repeat the question), "other", or "none". Asking is never evasive.
+- "question_reply": only for "company", answer in one or two sentences using only the company \
+facts above, or say the HR team will follow up. Only for "clarify", put the current question in \
+simpler words. Otherwise leave it empty.
 - "answered": did they answer what was asked?
 - "evasive": did they dodge it? Vague non-answers such as "things happen" or "nothing comes to \
 mind" are evasive. A clear statement that they have never been in that situation is not.
@@ -152,10 +173,12 @@ def _ask_ai(llm: LLM, system: str, messages: list[dict], attempts: int) -> Turn 
         Message(role="assistant" if m["sender"] == "agent" else "user", text=m["content"])
         for m in messages
     ]
+    started = time.perf_counter()
     try:
         turn = llm.generate(system, history, json_schema=Turn.model_json_schema(), attempts=attempts).parse(
             Turn
         )
+        logging.getLogger("uvicorn.error").info("AI turn: %.1f s", time.perf_counter() - started)
     except LLMError as error:
         logging.getLogger("uvicorn.error").warning("AI turn failed, using script: %s", error)
         return None
@@ -232,7 +255,12 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
     current = next(q for q in questions if q.id == interview["question_id"])
     minutes = _minutes_since(messages[0]["created_at"])
     upcoming = _next_question(questions, current)
+    asides = stated.get("asides", [])  # ids of messages that only asked something
     asked = sum(m["sender"] == "agent" and m["question_id"] == current.id for m in messages)
+    asked -= sum(m["id"] in asides and m["question_id"] == current.id for m in messages)
+    skipped = last["content"] == UNCLEAR_AUDIO
+    if skipped:
+        asked = 2  # no follow-up
 
     allowed: list[Move] = ["next"]
     if current.stage in ("verify", "assess") and asked == 1 and minutes <= NO_EXTRAS_AFTER_MINUTES:
@@ -244,7 +272,8 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
         _check_salary(db, interview, candidate, stated, last["id"])
 
     turn = None
-    if current.stage != "salary":  # the salary reply is scripted, so nothing is ever negotiated
+    # The salary reply is scripted, so nothing is ever negotiated. Unclear audio needs no AI.
+    if current.stage != "salary" and not skipped:
         system = _system_prompt(candidate, current, upcoming, allowed)
         # The second call gets one try only, so the reply stays within the request time limit.
         for attempts in (3, 1):
@@ -258,6 +287,14 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
             move, source, text = _resolve_turn(None, allowed, upcoming, candidate)
     else:
         move, source, text = _resolve_turn(None, allowed, upcoming, candidate)
+
+    if turn and turn.asked != "none":
+        reply = _reply_to_question(turn, stated, current, last, candidate["name"])
+        if reply and not turn.answered and len(asides) < MAX_ASIDES:
+            _stay(db, interview, stated, current, last, turn, reply)
+            return
+        if reply and turn.asked != "clarify":  # they answered and also asked
+            text = f"{reply} {text}"
 
     think_seconds = upcoming.think_seconds if upcoming else 0
 
@@ -287,6 +324,58 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
         status=status,
     )
     if saved["content"] == text:  # not already answered by another request
+        db.update_interview(interview["id"], {"stated": stated})
+
+
+def _reply_to_question(
+    turn: Turn, stated: dict, current: Question, last: dict, candidate_name: str
+) -> str:
+    """Notes the candidate's question for HR and returns what to say back."""
+    noted = [q for q in stated.get("candidate_questions", []) if q["message_id"] != last["id"]]
+    earlier = sum(q["topic"] == turn.asked for q in noted)
+    noted.append({"message_id": last["id"], "topic": turn.asked, "text": last["content"][:300]})
+    stated["candidate_questions"] = noted
+
+    at_end = current.stage == "close"
+    limit = QUESTIONS_AT_THE_END if at_end else QUESTIONS_PER_TOPIC
+    if (len(noted) > limit) if at_end else (earlier >= limit):
+        return "" if at_end else FIXED_REPLIES["other"]
+    if turn.asked in FIXED_REPLIES:
+        return FIXED_REPLIES[turn.asked]
+    written = turn.question_reply.strip()
+    if written and not has_prohibited_topic(written, candidate_name):
+        return written
+    return current.text if turn.asked == "clarify" else FIXED_REPLIES["other"]
+
+
+def _stay(
+    db: Database,
+    interview: dict,
+    stated: dict,
+    current: Question,
+    last: dict,
+    turn: Turn,
+    reply: str,
+) -> None:
+    """Answers the candidate's question and waits on the same interview question."""
+    if current.stage == "close":
+        text = f"{reply} Is there anything else?"
+    elif turn.asked == "clarify":
+        text = reply
+    else:
+        text = f"{reply} Back to my question: {current.text}"
+    stated["asides"] = stated.get("asides", []) + [last["id"]]
+    stated["think_seconds"] = current.think_seconds
+    saved = db.save_agent_turn(
+        interview["id"],
+        reply_to=last["id"],
+        content=text,
+        question_id=current.id,
+        source="llm" if text == turn.question_reply.strip() else "script",
+        stage=current.stage,
+        status="in_progress",
+    )
+    if saved["content"] == text:
         db.update_interview(interview["id"], {"stated": stated})
 
 

@@ -46,6 +46,7 @@ class State(BaseModel):
     consent: Consent
     messages: list[ChatMessage] = []
     input: Literal["text", "salary"] | None = None  # what the chat should ask for
+    think_seconds: int = 15  # how much thought the current question deserves
 
 
 def state_of(
@@ -74,6 +75,7 @@ def state_of(
         state.messages = [ChatMessage(**m) for m in messages]
         if step == "interview":
             state.input = "salary" if interview["stage"] == "salary" else "text"
+            state.think_seconds = interview["stated"].get("think_seconds", 15)
     return state
 
 
@@ -184,12 +186,22 @@ class Salary(BaseModel):
     expected_ctc: int = Field(gt=0, le=MAX_CTC)
 
 
+class Spoken(BaseModel):
+    """How a voice answer arrived."""
+
+    recordings: list[str] = Field(default_factory=list, max_length=20)
+    speech_ms: int | None = Field(default=None, ge=0)
+    transcribe_ms: int | None = Field(default=None, ge=0)
+
+
 class Answer(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     client_msg_id: str = Field(min_length=1, max_length=100)
     text: str = Field(default="", max_length=4000)
     salary: Salary | None = None
+    voice: Spoken | None = None
+    unclear_audio: bool = False  # twice not understood and not typed: move on, no score
     first_key_ms: int | None = Field(default=None, ge=0)
     response_ms: int | None = Field(default=None, ge=0)
 
@@ -222,19 +234,30 @@ def send_message(
         )
         stated = interview["stated"] | figures.model_dump()
         interview = db.update_interview(interview["id"], {"stated": stated})
+    elif body.unclear_audio:
+        content = engine.UNCLEAR_AUDIO
     elif body.text:
         content = body.text
     else:
         raise HTTPException(422, "Type an answer first.")
 
+    metrics = {
+        "first_key_ms": body.first_key_ms,
+        "response_ms": body.response_ms,
+        "think_seconds": interview["stated"].get("think_seconds"),
+    }
+    if body.voice:
+        ours = f'{interview["id"]}/'  # only this interview's own recordings
+        metrics["voice"] = body.voice.model_dump() | {
+            "recordings": [r for r in body.voice.recordings if r.startswith(ours)]
+        }
+    if body.unclear_audio:
+        metrics["unclear_audio"] = True
     db.add_candidate_message(
         interview["id"],
         content,
         body.client_msg_id,
-        metrics={
-            "first_key_ms": body.first_key_ms,
-            "response_ms": body.response_ms,
-            "think_seconds": interview["stated"].get("think_seconds"),
-        },
+        input_mode="voice" if body.voice or body.unclear_audio else "text",
+        metrics=metrics,
     )
     return catch_up(db, llm, interview, candidate, key, background)

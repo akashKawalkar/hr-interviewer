@@ -6,8 +6,13 @@ import { api, errorText } from "@/lib/api";
 
 import type { State } from "./page";
 import { SalaryInput, toRupees } from "./salary-input";
+import { type SpokenAnswer, Voice } from "./voice";
 
-type Answer = { text: string } | { salary: { current_ctc: number; expected_ctc: number } };
+type Answer =
+  | { text: string }
+  | SpokenAnswer
+  | { unclear_audio: true }
+  | { salary: { current_ctc: number; expected_ctc: number } };
 
 type Props = {
   url: string;
@@ -24,6 +29,8 @@ export function Chat({ url, sessionKey, state, onState, resumed }: Props) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState<string | null>(null); // the answer on its way
   const [error, setError] = useState("");
+  const [typing, setTyping] = useState(false);
+  const [note, setNote] = useState("");
   const messageId = useRef<string | null>(null); // kept for a retry, so nothing is saved twice
   const shownAt = useRef<number | null>(null);
   const firstKeyAt = useRef<number | null>(null);
@@ -50,12 +57,14 @@ export function Chat({ url, sessionKey, state, onState, resumed }: Props) {
     time === null || shownAt.current === null ? null : Math.max(0, Math.round(time - shownAt.current));
 
   /** The one way an answer is sent. Voice will use it too. */
-  async function send(answer: Answer, preview: string) {
+  async function send(answer: Answer, preview: string): Promise<boolean> {
     const id = (messageId.current ??= crypto.randomUUID());
     const headers = { "Content-Type": "application/json", "X-Session-Key": sessionKey };
     const saved = (next: State) => next.messages.some((m) => m.client_msg_id === id);
+    let delivered = false;
     const accept = (next: State) => {
       onState(next);
+      delivered = saved(next);
       if (saved(next)) {
         messageId.current = null;
         setDraft("");
@@ -85,6 +94,7 @@ export function Chat({ url, sessionKey, state, onState, resumed }: Props) {
     } finally {
       setSending(null);
     }
+    return delivered;
   }
 
   function sendText() {
@@ -130,7 +140,28 @@ export function Chat({ url, sessionKey, state, onState, resumed }: Props) {
         </p>
       )}
 
-      {state.input === "text" && (
+      <Voice
+        url={url}
+        sessionKey={sessionKey}
+        state={state}
+        onState={onState}
+        typing={typing}
+        onTyping={(next, why) => {
+          setTyping(next);
+          setNote(why ?? "");
+        }}
+        onSpoken={(spoken) => send(spoken, spoken.text)}
+        onSkipUnclear={() => send({ unclear_audio: true }, "Skipped")}
+        // The answer is timed from when the interviewer stops speaking.
+        onListening={() => {
+          shownAt.current = performance.now();
+          firstKeyAt.current = null;
+        }}
+        onSpeechStart={noteTyping}
+      />
+      {note && <p className="mt-3 text-sm text-amber-700">{note}</p>}
+
+      {state.input === "text" && typing && (
         <div className="mt-4 flex items-end gap-3">
           <textarea
             aria-label="Your answer"

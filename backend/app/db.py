@@ -9,6 +9,7 @@ import httpx
 from app.config import get_settings
 
 RESUME_BUCKET = "resumes"
+RECORDING_BUCKET = "recordings"
 
 
 class DatabaseError(Exception):
@@ -95,6 +96,16 @@ class Database:
 
     def delete_resume(self, path: str) -> None:
         self._send("DELETE", f"/storage/v1/object/{RESUME_BUCKET}/{path}")
+
+    def upload_recording(self, interview_id: str, wav: bytes) -> str:
+        path = f"{interview_id}/{secrets.token_hex(8)}.wav"
+        self._send(
+            "POST",
+            f"/storage/v1/object/{RECORDING_BUCKET}/{path}",
+            content=wav,
+            headers={"Content-Type": "audio/wav"},
+        )
+        return path
 
     # Interviews and messages
     def create_interview(self, candidate_id: str) -> dict:

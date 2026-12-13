@@ -16,3 +16,6 @@ node_modules/
 /plan*.md
 /GEMINI.md
 /05_hr_interviewer_agent.pdf
+
+# Voice models, downloaded once by setup
+/backend/models/

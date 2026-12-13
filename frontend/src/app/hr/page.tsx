@@ -180,7 +180,8 @@ export default function HrPage() {
                 {c.name}
               </Link>
               <p className="text-sm text-zinc-500">
-                {c.email} · {c.status.replace("_", " ")}
+                {c.email} ·{" "}
+                {c.status === "abandoned" ? "ended: no response" : c.status.replace("_", " ")}
                 {c.form_submitted && " · form filled"}
               </p>
               {c.recommendation && (
@@ -203,7 +204,7 @@ export default function HrPage() {
                   {c.open_flags} {c.open_flags === 1 ? "flag" : "flags"} to review
                 </p>
               )}
-              {!c.recommendation && (c.status === "completed" || c.status === "in_progress") && (
+              {!c.recommendation && c.status !== "invited" && (
                 <button
                   onClick={() => score(c.id)}
                   disabled={scoring !== ""}

@@ -8,10 +8,12 @@ from pydantic import BaseModel
 from app import candidate, hr
 from app.config import Settings, get_settings
 from app.db import DatabaseError
+from app.voice import api as voice_api
 
 app = FastAPI(title="HR Interviewer Agent")
 app.include_router(hr.router)
 app.include_router(candidate.router)
+app.include_router(voice_api.router)
 
 
 @app.exception_handler(DatabaseError)
