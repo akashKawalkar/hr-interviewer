@@ -39,6 +39,13 @@ def build(candidate: dict, interview: dict, messages: list[dict], flags: list, c
         "has_resume": bool(candidate.get("resume_path")),
         "form": {key: candidate[key] for key in form} if candidate["form_submitted_at"] else None,
         "status": interview["status"],
+        "can_decide": done or stale,
+        "decision": {
+            key: interview.get(key)
+            for key in ("final_decision", "decided_by", "decision_note", "decided_at")
+        }
+        if interview.get("final_decision")
+        else None,
         "stated": {
             "current_ctc": stated.get("current_ctc"),
             "expected_ctc": stated.get("expected_ctc"),
@@ -51,7 +58,21 @@ def build(candidate: dict, interview: dict, messages: list[dict], flags: list, c
             if card
             else scorecard.impressions(stated.get("observations", []))
         ),
-        "flags": [{k: f.get(k) for k in ("id", "type", "evidence", "status", "message_id")} for f in flags],
+        "flags": [
+            {
+                k: f.get(k)
+                for k in (
+                    "id",
+                    "type",
+                    "evidence",
+                    "status",
+                    "message_id",
+                    "decided_by",
+                    "decision_note",
+                )
+            }
+            for f in flags
+        ],
         "messages": [
             {
                 "id": m["id"],

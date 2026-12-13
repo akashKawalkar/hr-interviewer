@@ -14,6 +14,8 @@ type Candidate = {
   token: string;
   recommendation: string | null;
   incomplete: boolean;
+  decision: string | null;
+  open_flags: number;
 };
 
 // The passcode is remembered only in this browser tab.
@@ -128,9 +130,21 @@ export default function HrPage() {
     );
   }
 
+  const decided = candidates.filter((c) => c.decision);
+  const passed = decided.filter((c) => c.decision === "proceed").length;
+
   return (
     <main className="mx-auto w-full max-w-2xl px-6 py-12">
       <h1 className="text-2xl font-semibold">Candidates</h1>
+      <p className="mt-2">
+        Pass-through to final round:{" "}
+        {decided.length
+          ? `${Math.round((100 * passed) / decided.length)}% (${passed} of ${decided.length} decided)`
+          : "no decisions yet"}
+      </p>
+      <Link href="/hr/salary" className="underline">
+        Salary band check
+      </Link>
 
       <form onSubmit={addCandidate} className="mt-6 space-y-4 rounded border border-zinc-200 p-4">
         <h2 className="font-semibold">Add a candidate</h2>
@@ -173,6 +187,16 @@ export default function HrPage() {
                 <p className="text-sm">
                   AI recommends: <span className="font-medium capitalize">{c.recommendation}</span>
                   {c.incomplete && " (interview incomplete)"}
+                </p>
+              )}
+              {c.decision && (
+                <p className="text-sm">
+                  Decision: <span className="font-medium capitalize">{c.decision}</span>
+                </p>
+              )}
+              {c.open_flags > 0 && (
+                <p className="text-sm text-red-700">
+                  {c.open_flags} {c.open_flags === 1 ? "flag" : "flags"} to review
                 </p>
               )}
               {!c.recommendation && (c.status === "completed" || c.status === "in_progress") && (

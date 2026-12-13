@@ -4,6 +4,9 @@ import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
 
 import { api, errorText } from "@/lib/api";
+import { hrHeaders, rupees } from "@/lib/hr";
+
+import { ReviewForm } from "./review";
 
 type Score = {
   id: string;
@@ -20,6 +23,13 @@ type Notes = {
   role: string;
   has_resume: boolean;
   status: string;
+  can_decide: boolean;
+  decision: {
+    final_decision: string;
+    decided_by: string;
+    decision_note: string;
+    decided_at: string;
+  } | null;
   form: {
     experience_years: number;
     current_ctc: number;
@@ -49,6 +59,8 @@ type Notes = {
     evidence: string;
     status: string;
     message_id: number | null;
+    decided_by: string | null;
+    decision_note: string | null;
   }[];
   messages: {
     id: number;
@@ -63,10 +75,27 @@ type Notes = {
 const card = "mt-6 rounded border border-zinc-200 p-4";
 const muted = "text-sm text-zinc-500";
 
-const rupees = (value: number | null) =>
-  value === null ? "—" : `₹${value.toLocaleString("en-IN")}`;
 const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
 const words = (text: string) => text.replaceAll("_", " ");
+
+// A salary flag asks about the figure; an evasive flag asks whether it is a real concern.
+const flagLabels = (type: string) =>
+  type === "salary_out_of_band"
+    ? { approved: "Approve figure", rejected: "Reject figure", after: ["approved", "rejected"] }
+    : { approved: "Confirm flag", rejected: "Dismiss flag", after: ["confirmed", "dismissed"] };
+
+function flagState(type: string, status: string) {
+  if (status === "open") return "open";
+  return flagLabels(type).after[status === "approved" ? 0 : 1];
+}
+
+function flagChoices(type: string) {
+  const { approved, rejected } = flagLabels(type);
+  return [
+    { value: "approved", label: approved },
+    { value: "rejected", label: rejected },
+  ];
+}
 
 /** A quote that jumps to the answer it came from. */
 function Quote({ text, message }: { text: string; message: number | null }) {
@@ -75,13 +104,6 @@ function Quote({ text, message }: { text: string; message: number | null }) {
       “{text}”
     </a>
   );
-}
-
-/** The passcode was saved in this tab by the sign-in page. */
-function hrHeaders() {
-  const passcode = sessionStorage.getItem("hrPasscode");
-  if (!passcode) throw new Error("Please sign in first, on the candidates page.");
-  return { "X-HR-Passcode": passcode };
 }
 
 export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]">) {
@@ -155,7 +177,8 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
     );
   }
 
-  const { scorecard, form, stated } = notes;
+  const { scorecard, form, stated, decision } = notes;
+  const openFlags = notes.flags.filter((f) => f.status === "open").length;
 
   return (
     <main className="mx-auto w-full max-w-3xl px-6 py-12">
@@ -205,7 +228,7 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
         {notes.flags.map((flag) => (
           <div key={flag.id} className="mt-3 rounded border border-amber-300 bg-amber-50 p-3">
             <p className="font-medium capitalize">
-              {words(flag.type)} · {flag.status}
+              {words(flag.type)} · {flagState(flag.type, flag.status)}
             </p>
             <p>{flag.evidence}</p>
             {flag.message_id && (
@@ -213,8 +236,56 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
                 See the answer
               </a>
             )}
+            {flag.status === "open" ? (
+              <ReviewForm
+                url={`${url}/flags/${flag.id}`}
+                name="status"
+                choices={flagChoices(flag.type)}
+                onSaved={load}
+              />
+            ) : (
+              <p className={muted}>
+                {flag.decided_by}: {flag.decision_note}
+              </p>
+            )}
           </div>
         ))}
+      </section>
+
+      <section className={card}>
+        <h2 className="font-semibold">Final decision</h2>
+        {decision ? (
+          <>
+            <p className="mt-2 text-xl capitalize">{decision.final_decision}</p>
+            <p className={muted}>
+              {decision.decided_by}, {new Date(decision.decided_at).toLocaleString()}
+            </p>
+            <p>{decision.decision_note}</p>
+          </>
+        ) : (
+          <p className="mt-2">Not decided yet.</p>
+        )}
+        {notes.can_decide ? (
+          <>
+            {openFlags > 0 && (
+              <p className="mt-2 text-red-700">
+                Proceed is blocked until the open flags are reviewed ({openFlags}).
+              </p>
+            )}
+            <ReviewForm
+              url={`${url}/decision`}
+              name="decision"
+              choices={[
+                { value: "proceed", label: "proceed", disabled: openFlags > 0 },
+                { value: "hold", label: "hold" },
+                { value: "reject", label: "reject" },
+              ]}
+              onSaved={load}
+            />
+          </>
+        ) : (
+          <p className={muted}>A decision can be recorded once the interview has ended.</p>
+        )}
       </section>
 
       {scorecard && (

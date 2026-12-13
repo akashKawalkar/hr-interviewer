@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
-from app import hr_notes, scorecard
+from app import decisions, hr_notes, scorecard
 from app.config import Settings, get_settings
 from app.content import get_content
 from app.db import Database, DatabaseError, get_db
@@ -38,6 +38,8 @@ class CandidateRow(BaseModel):
     token: str
     recommendation: str | None  # None until there is a scorecard
     incomplete: bool
+    decision: str | None  # the human one
+    open_flags: int
 
 
 def _one(linked):
@@ -65,6 +67,8 @@ def list_candidates(db: Annotated[Database, Depends(get_db)]) -> list[CandidateR
                 token=interview["token"],
                 recommendation=card["recommendation"] if card else None,
                 incomplete=bool(card and card["data"].get("incomplete")),
+                decision=interview.get("final_decision"),
+                open_flags=sum(f["status"] == "open" for f in interview.get("flags", [])),
             )
         )
     return rows
@@ -159,3 +163,37 @@ def read_resume_file(candidate_id: UUID, db: Annotated[Database, Depends(get_db)
     if not path:
         raise HTTPException(404, "There is no resume for this candidate.")
     return Response(db.download_resume(path), media_type="application/pdf")
+
+
+def _interview(db: Database, candidate_id: UUID) -> dict:
+    interview = db.get_interview_for_candidate(str(candidate_id))
+    if not interview:
+        raise HTTPException(404, "Candidate not found.")
+    return interview
+
+
+@router.post("/candidates/{candidate_id}/flags/{flag_id}")
+def review_flag(
+    candidate_id: UUID,
+    flag_id: int,
+    review: decisions.FlagReview,
+    db: Annotated[Database, Depends(get_db)],
+) -> dict:
+    decisions.review_flag(db, _interview(db, candidate_id), flag_id, review)
+    return {"saved": True}
+
+
+@router.post("/candidates/{candidate_id}/decision")
+def record_decision(
+    candidate_id: UUID,
+    choice: decisions.Decision,
+    db: Annotated[Database, Depends(get_db)],
+) -> dict:
+    decisions.decide(db, _interview(db, candidate_id), choice)
+    return {"saved": True}
+
+
+@router.get("/salary")
+def salary_check(db: Annotated[Database, Depends(get_db)]) -> dict:
+    bands = db.list_bands()
+    return {"bands": bands, "candidates": decisions.salary_rows(db.list_candidates(), bands)}
