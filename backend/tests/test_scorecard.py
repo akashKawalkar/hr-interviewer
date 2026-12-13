@@ -117,6 +117,8 @@ def test_scores_without_a_real_quote_are_not_counted(chat):
         ([2, 2, 2, 3], False, "reject"),
         ([2, 2, 2, 3], True, "reject"),
         ([5, 5, 5], False, "hold"),  # too few scored
+        ([5, 5, 5, 5, 5, None], False, "hold"),  # one without evidence
+        ([2, 2, 2, 2, None, None], False, "reject"),
     ],
 )
 def test_recommendation_rule(scores, incomplete, expected):

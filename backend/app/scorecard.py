@@ -18,7 +18,7 @@ from app.llm import LLM, LLMError, Message, Tool
 PROCEED_AVERAGE = 3.5
 PROCEED_LOWEST = 3  # one score below this stops a Proceed
 REJECT_BELOW_AVERAGE = 2.5
-MIN_SCORED = 4  # with fewer scored competencies the answer is always Hold
+MIN_SCORED = 4  # with fewer scored competencies the answer is always Hold; Proceed needs all
 
 STALE_AFTER_MINUTES = 30  # silence after which HR may score an unfinished interview
 MIN_QUOTE_WORDS = 3
@@ -67,13 +67,16 @@ def _find_quote(quote: str, answers: list[dict]) -> int | None:
     return next((m["id"] for m in answers if wanted in _plain(m["content"])), None)
 
 
-def recommend(scores: list[int], incomplete: bool) -> str:
-    if len(scores) < MIN_SCORED:
+def recommend(scores: list[int | None], incomplete: bool) -> str:
+    """None means not enough evidence. It stops a Proceed, so dodging a question never helps."""
+    given = [score for score in scores if score is not None]
+    if len(given) < MIN_SCORED:
         return "hold"
-    average = sum(scores) / len(scores)
+    average = sum(given) / len(given)
     if average < REJECT_BELOW_AVERAGE:
         return "reject"
-    if average >= PROCEED_AVERAGE and min(scores) >= PROCEED_LOWEST and not incomplete:
+    complete = len(given) == len(scores) and not incomplete
+    if complete and average >= PROCEED_AVERAGE and min(given) >= PROCEED_LOWEST:
         return "proceed"
     return "hold"
 
@@ -190,7 +193,7 @@ def build(llm: LLM, interview: dict, candidate: dict, messages: list[dict], inco
         "summary": clean(draft.summary),
         "impressions": impressions(interview["stated"].get("observations", [])),
         "incomplete": incomplete,
-        "recommendation": recommend(given, incomplete),
+        "recommendation": recommend([row["score"] for row in scores], incomplete),
     }
 
 
