@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -18,13 +19,16 @@ class Settings(BaseSettings):
         env_file=ENV_FILE, extra="ignore", str_strip_whitespace=True
     )
 
+    llm_provider: Literal["gemini", "claude"] = "gemini"
     gemini_api_key: SecretStr = SecretStr("")
+    anthropic_api_key: SecretStr = SecretStr("")
+    claude_model: str = "claude-opus-5-5"
     supabase_url: str = ""
     supabase_secret_key: SecretStr = SecretStr("")
     hr_passcode: SecretStr = SecretStr("")
     groq_api_key: SecretStr = SecretStr("")
-    gemini_model: str = "gemini-3.5-flash"
-    gemini_backup_model: str = "gemini-3.5-flash-lite"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_backup_model: str = "gemini-3.5-flash"
 
     @field_validator("supabase_url")
     @classmethod
@@ -38,7 +42,10 @@ class Settings(BaseSettings):
         return raw.strip()
 
     def missing_keys(self) -> list[str]:
-        return [name for name in REQUIRED if not self.value(name)]
+        required = list(REQUIRED)
+        if self.llm_provider == "claude":
+            required[required.index("GEMINI_API_KEY")] = "ANTHROPIC_API_KEY"
+        return [name for name in required if not self.value(name)]
 
     @property
     def voice_enabled(self) -> bool:

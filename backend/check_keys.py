@@ -5,6 +5,7 @@ Run from the backend folder: .venv\\Scripts\\python check_keys.py
 
 import sys
 
+import anthropic
 import httpx
 
 from app.config import get_settings
@@ -30,6 +31,17 @@ def check_gemini() -> str | None:
     )
 
 
+def check_claude() -> str | None:
+    client = anthropic.Anthropic(api_key=settings.value("ANTHROPIC_API_KEY"), timeout=20)
+    try:
+        client.models.retrieve(settings.claude_model)
+    except anthropic.APIStatusError as error:
+        return f"rejected (HTTP {error.status_code})"
+    except anthropic.APIConnectionError:
+        return "could not connect"
+    return None
+
+
 def check_supabase() -> str | None:
     key = settings.value("SUPABASE_SECRET_KEY")
     if key.startswith("sb_publishable_"):
@@ -50,8 +62,12 @@ def main() -> int:
     for name in missing:
         print(f"MISSING  {name}")
 
+    if settings.llm_provider == "claude":
+        ai = ("Claude", ["ANTHROPIC_API_KEY"], check_claude)
+    else:
+        ai = ("Gemini", ["GEMINI_API_KEY"], check_gemini)
     checks = [
-        ("Gemini", ["GEMINI_API_KEY"], check_gemini),
+        ai,
         ("Supabase", ["SUPABASE_URL", "SUPABASE_SECRET_KEY"], check_supabase),
         ("Groq (voice, optional)", ["GROQ_API_KEY"], check_groq),
     ]

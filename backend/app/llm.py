@@ -1,7 +1,7 @@
 """The only module that talks to an AI provider.
 
-The rest of the app uses Message, Tool and Reply, so switching provider (for example
-to Claude) means adding one class here with the same `generate` method.
+The rest of the app uses Message, Tool and Reply. LLM_PROVIDER in backend/.env picks
+GeminiLLM or ClaudeLLM.
 """
 
 import json
@@ -9,6 +9,7 @@ import time
 from functools import lru_cache
 from typing import Literal, Protocol
 
+import anthropic
 import httpx
 from pydantic import BaseModel, ValidationError
 
@@ -92,9 +93,11 @@ class GeminiLLM:
                 {"role": "model" if m.role == "assistant" else "user", "parts": [{"text": m.text}]}
                 for m in messages
             ],
+            # The lowest setting. It gave zero thought tokens on both default models.
+            "generationConfig": {"thinkingConfig": {"thinkingLevel": "minimal"}},
         }
         if json_schema:
-            body["generationConfig"] = {
+            body["generationConfig"] |= {
                 "responseMimeType": "application/json",
                 "responseJsonSchema": json_schema,
             }
@@ -149,9 +152,77 @@ class GeminiLLM:
         return Reply(text=text.strip(), tool_calls=calls)
 
 
+class ClaudeLLM:
+    """Claude through the official Anthropic SDK."""
+
+    def __init__(self, api_key: str, model: str, client: anthropic.Anthropic | None = None):
+        self._model = model
+        self._client = client or anthropic.Anthropic(api_key=api_key, timeout=30)
+
+    def generate(
+        self,
+        system: str,
+        messages: list[Message],
+        *,
+        json_schema: dict | None = None,
+        tools: list[Tool] | None = None,
+        attempts: int = 2,
+    ) -> Reply:
+        history = [{"role": m.role, "content": m.text} for m in messages]
+        if history and history[0]["role"] == "assistant":
+            # Claude expects the conversation to open with the user; ours opens with a greeting.
+            history.insert(0, {"role": "user", "content": "(The interview begins.)"})
+
+        output_config: dict = {"effort": "low"}
+        request: dict = {"model": self._model, "max_tokens": 16000, "messages": history}
+        if json_schema:
+            schema = anthropic.transform_schema(json_schema)
+            output_config["format"] = {"type": "json_schema", "schema": schema}
+        if tools:
+            # Some Claude models reject a forced tool choice, so ask for it in words.
+            system += "\n\nAnswer by calling one of the provided tools."
+            request["tools"] = [
+                {"name": t.name, "description": t.description, "input_schema": t.parameters}
+                for t in tools
+            ]
+        if self._model.startswith("claude-haiku"):
+            request["thinking"] = {"type": "disabled"}
+        else:
+            # Larger models cannot switch thinking off; low effort keeps it short.
+            # If Claude declines a request, let the API retry it on a fallback model.
+            request["betas"] = ["server-side-fallback-2026-07-01"]
+            request["fallbacks"] = "default"
+        request["system"] = system
+        request["output_config"] = output_config
+
+        try:
+            client = self._client.with_options(max_retries=attempts - 1)
+            response = client.beta.messages.create(**request)
+        except anthropic.APIStatusError as error:
+            raise LLMError(f"the AI service answered HTTP {error.status_code}") from error
+        except anthropic.APIConnectionError as error:
+            raise LLMError("cannot reach the AI service") from error
+
+        if response.stop_reason in ("refusal", "max_tokens"):
+            raise LLMError(f"the AI did not finish its answer ({response.stop_reason})")
+        text = "".join(b.text for b in response.content if b.type == "text")
+        calls = [
+            ToolCall(name=b.name, arguments=b.input)
+            for b in response.content
+            if b.type == "tool_use"
+        ]
+        if tools and not calls:
+            raise LLMError("the AI did not use the tool")
+        if not text.strip() and not calls:
+            raise LLMError("the AI gave an empty answer")
+        return Reply(text=text.strip(), tool_calls=calls)
+
+
 @lru_cache
 def get_llm() -> LLM:
     settings = get_settings()
+    if settings.llm_provider == "claude":
+        return ClaudeLLM(settings.value("ANTHROPIC_API_KEY"), settings.claude_model)
     return GeminiLLM(
         settings.value("GEMINI_API_KEY"),
         settings.gemini_model,
