@@ -1,0 +1,17 @@
+# Secrets
+.env*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node
+node_modules/
+.next/
+
+# Private working notes
+/plan*.md
+/05_hr_interviewer_agent.pdf
