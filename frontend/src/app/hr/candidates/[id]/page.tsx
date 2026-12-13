@@ -157,6 +157,24 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
     }
   }
 
+  // Downloads the record that a real applicant tracking system would be sent.
+  async function exportToAts() {
+    setError("");
+    try {
+      const record = await api(`${url}/ats`, { headers: hrHeaders() });
+      const file = URL.createObjectURL(
+        new Blob([JSON.stringify(record, null, 2)], { type: "application/json" }),
+      );
+      const link = document.createElement("a");
+      link.href = file;
+      link.download = `${notes?.name ?? "candidate"} ATS record.json`;
+      link.click();
+      URL.revokeObjectURL(file);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
   const back = (
     <Link href="/hr" className="underline">
       ← All candidates
@@ -261,6 +279,9 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
               {decision.decided_by}, {new Date(decision.decided_at).toLocaleString()}
             </p>
             <p>{decision.decision_note}</p>
+            <button onClick={exportToAts} className="mt-2 underline">
+              Export to ATS (mock)
+            </button>
           </>
         ) : (
           <p className="mt-2">Not decided yet.</p>

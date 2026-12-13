@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
-from app import decisions, hr_notes, scorecard
+from app import ats, decisions, hr_notes, scorecard
 from app.config import Settings, get_settings
 from app.content import get_content
 from app.db import Database, DatabaseError, get_db
@@ -197,3 +197,12 @@ def record_decision(
 def salary_check(db: Annotated[Database, Depends(get_db)]) -> dict:
     bands = db.list_bands()
     return {"bands": bands, "candidates": decisions.salary_rows(db.list_candidates(), bands)}
+
+
+@router.get("/candidates/{candidate_id}/ats")
+def export_to_ats(candidate_id: UUID, db: Annotated[Database, Depends(get_db)]) -> dict:
+    """Only after a person has decided."""
+    notes = read_notes(candidate_id, db)
+    if not notes["decision"]:
+        raise HTTPException(409, "Record a final decision first.")
+    return ats.record(notes)

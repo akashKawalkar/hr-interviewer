@@ -92,3 +92,15 @@ def test_salary_rows_compare_both_figures_with_the_band():
     assert row["form_position"] == "within" and row["interview_position"] == "above"
     (row,) = decisions.salary_rows([candidate], [])
     assert row["interview_position"] is None and row["min_ctc"] is None
+
+
+def test_ats_export_needs_a_decision_and_leaves_out_the_transcript(chat):
+    finish(chat)
+    assert chat.client.get(f"{URL}/ats", headers=HR).status_code == 409
+    decide(chat, "hold")
+    response = chat.client.get(f"{URL}/ats", headers=HR)
+    data = response.json()
+    assert data["mock"] and data["decision"]["final_decision"] == "hold"
+    assert data["scores"]["communication"] == 4
+    assert "I built the search part myself." not in response.text
+    assert chat.client.get(f"{URL}/ats").status_code == 401
