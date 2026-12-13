@@ -1,0 +1,80 @@
+"""Loads the company profile, competencies and question sets from app/content/*.yaml."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, model_validator
+
+CONTENT_DIR = Path(__file__).resolve().parent / "content"
+
+Stage = Literal["verify", "assess", "salary", "close"]
+STAGES: tuple[Stage, ...] = ("verify", "assess", "salary", "close")
+Track = Literal["fresher", "experienced"]
+
+
+class Company(BaseModel):
+    name: str
+    location: str
+    role: str
+    about: str
+    values: list[str]
+
+
+class Competency(BaseModel):
+    id: str
+    name: str
+    looks_for: str
+    anchors: dict[int, str]
+
+
+class Question(BaseModel):
+    id: str
+    stage: Stage
+    text: str
+    competencies: list[str] = []
+
+
+class Content(BaseModel):
+    company: Company
+    rules: list[str]
+    competencies: list[Competency]
+    questions: dict[Track, list[Question]]
+
+    @model_validator(mode="after")
+    def check_references(self) -> "Content":
+        """Catches editing mistakes in the YAML files as soon as they are loaded."""
+        known = {c.id for c in self.competencies}
+        if len(known) != len(self.competencies):
+            raise ValueError("competency ids must be unique")
+
+        ids = [q.id for qs in self.questions.values() for q in qs]
+        if len(set(ids)) != len(ids):
+            raise ValueError("question ids must be unique")
+
+        for track, questions in self.questions.items():
+            order = [STAGES.index(q.stage) for q in questions]
+            if order != sorted(order):
+                raise ValueError(f"{track}: questions must be in stage order")
+            used = {c for q in questions for c in q.competencies}
+            if used - known:
+                raise ValueError(f"{track}: unknown competencies {used - known}")
+            if known - used:
+                raise ValueError(f"{track}: no question covers {known - used}")
+        return self
+
+
+def _read(name: str):
+    return yaml.safe_load((CONTENT_DIR / name).read_text(encoding="utf-8"))
+
+
+@lru_cache
+def get_content() -> Content:
+    competencies = _read("competencies.yaml")
+    return Content(
+        company=_read("company.yaml"),
+        rules=competencies["rules"],
+        competencies=competencies["competencies"],
+        questions=_read("questions.yaml"),
+    )

@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     supabase_secret_key: SecretStr = SecretStr("")
     hr_passcode: SecretStr = SecretStr("")
     groq_api_key: SecretStr = SecretStr("")
+    gemini_model: str = "gemini-3.5-flash"
+    gemini_backup_model: str = "gemini-3.5-flash-lite"
 
     @field_validator("supabase_url")
     @classmethod

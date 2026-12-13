@@ -1,0 +1,159 @@
+"""The only module that talks to an AI provider.
+
+The rest of the app uses Message, Tool and Reply, so switching provider (for example
+to Claude) means adding one class here with the same `generate` method.
+"""
+
+import json
+import time
+from functools import lru_cache
+from typing import Literal, Protocol
+
+import httpx
+from pydantic import BaseModel, ValidationError
+
+from app.config import get_settings
+
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+
+class LLMError(Exception):
+    """The AI could not give a usable answer. Callers fall back to scripted behaviour."""
+
+
+class Message(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str
+
+
+class Tool(BaseModel):
+    name: str
+    description: str
+    parameters: dict  # JSON Schema
+
+
+class ToolCall(BaseModel):
+    name: str
+    arguments: dict
+
+
+class Reply(BaseModel):
+    text: str = ""
+    tool_calls: list[ToolCall] = []
+
+    def parse[T: BaseModel](self, model: type[T]) -> T:
+        """Validates a JSON answer. Anything malformed is an LLMError."""
+        try:
+            return model.model_validate(json.loads(self.text))
+        except (json.JSONDecodeError, ValidationError) as error:
+            raise LLMError("the AI returned data in the wrong shape") from error
+
+
+class LLM(Protocol):
+    def generate(
+        self,
+        system: str,
+        messages: list[Message],
+        *,
+        json_schema: dict | None = None,
+        tools: list[Tool] | None = None,
+        attempts: int = 2,
+    ) -> Reply: ...
+
+
+class GeminiLLM:
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        client: httpx.Client | None = None,
+        backup_model: str | None = None,
+    ):
+        self._models = [model, backup_model or model]
+        self._http = client or httpx.Client(
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+            headers={"x-goog-api-key": api_key},
+            timeout=20,
+        )
+
+    def generate(
+        self,
+        system: str,
+        messages: list[Message],
+        *,
+        json_schema: dict | None = None,
+        tools: list[Tool] | None = None,
+        attempts: int = 2,
+    ) -> Reply:
+        """With `tools`, the model must call one of them."""
+        body: dict = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [
+                {"role": "model" if m.role == "assistant" else "user", "parts": [{"text": m.text}]}
+                for m in messages
+            ],
+        }
+        if json_schema:
+            body["generationConfig"] = {
+                "responseMimeType": "application/json",
+                "responseJsonSchema": json_schema,
+            }
+        if tools:
+            declarations = [
+                {
+                    "name": t.name,
+                    "description": t.description,
+                    "parametersJsonSchema": t.parameters,
+                }
+                for t in tools
+            ]
+            body["tools"] = [{"functionDeclarations": declarations}]
+            body["toolConfig"] = {"functionCallingConfig": {"mode": "ANY"}}
+        return self._parse(self._post(body, attempts))
+
+    def _post(self, body: dict, attempts: int) -> dict:
+        problem = ""
+        for attempt in range(attempts):
+            if attempt:
+                time.sleep(2**attempt)
+            # The first try uses the main model, later tries use the backup.
+            model = self._models[min(attempt, 1)]
+            try:
+                response = self._http.post(f"/models/{model}:generateContent", json=body)
+            except httpx.HTTPError as error:
+                problem = f"cannot reach the AI service ({type(error).__name__})"
+                continue
+            if response.status_code == 200:
+                return response.json()
+            problem = f"the AI service answered HTTP {response.status_code}"
+            # A retired model answers 404; the backup may still work.
+            retired = response.status_code == 404 and model != self._models[1]
+            if response.status_code not in RETRY_STATUSES and not retired:
+                break
+        raise LLMError(problem)
+
+    @staticmethod
+    def _parse(data: dict) -> Reply:
+        try:
+            parts = data["candidates"][0]["content"]["parts"]
+        except (KeyError, IndexError) as error:
+            raise LLMError("the AI gave no answer (it may have been blocked)") from error
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        calls = [
+            ToolCall(name=p["functionCall"]["name"], arguments=p["functionCall"].get("args", {}))
+            for p in parts
+            if "functionCall" in p
+        ]
+        if not text.strip() and not calls:
+            raise LLMError("the AI gave an empty answer")
+        return Reply(text=text.strip(), tool_calls=calls)
+
+
+@lru_cache
+def get_llm() -> LLM:
+    settings = get_settings()
+    return GeminiLLM(
+        settings.value("GEMINI_API_KEY"),
+        settings.gemini_model,
+        backup_model=settings.gemini_backup_model,
+    )

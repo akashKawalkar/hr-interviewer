@@ -1,0 +1,56 @@
+# What gets scored, from 1 to 5. The id values are stored in the database:
+# change the wording freely, but do not rename an id once interviews exist.
+rules:
+  - Every score needs a word-for-word quote from the candidate. Without one, report "not enough evidence".
+  - Judge what was said and done, not personality.
+  - Grammar, accent, nervousness and short pauses never lower a score.
+  - Freshers are judged on college projects and internships, not on missing job experience.
+
+competencies:
+  - id: communication
+    name: Communication
+    looks_for: Answers the question asked, in a clear order, and can explain technical work simply.
+    anchors:
+      1: Answers miss the question or cannot be followed, even after a follow-up.
+      3: Answers the question and is understandable, with some rambling or gaps.
+      5: Direct, well structured and easy to follow; adjusts when asked to simplify.
+
+  - id: motivation_learning
+    name: Motivation and learning
+    looks_for: Reasons for wanting the role, learning agility and growth mindset.
+    anchors:
+      1: No clear reason for the role and no example of learning something.
+      3: A reasonable motive and one example of learning when required to.
+      5: Specific motive, learns unprompted, and changed approach after feedback or failure.
+
+  - id: ownership
+    name: Ownership and accountability
+    looks_for: What the candidate did personally, proactiveness, reliability and owning mistakes.
+    anchors:
+      1: Own part is unclear, or problems are blamed entirely on others.
+      3: Clear about own tasks and finished them when asked.
+      5: Spotted and fixed problems unprompted, and states mistakes and what changed after.
+
+  - id: pressure_handling
+    name: Handling pressure
+    looks_for: Concrete steps taken during a tight deadline or setback.
+    anchors:
+      1: No example, or the response was to give up or avoid the problem.
+      3: Coped and delivered, with limited planning or communication.
+      5: Prioritised, told the people affected early and delivered or renegotiated.
+
+  - id: role_fit
+    name: Role fit
+    looks_for: Relevant experience, technical depth and impact on results.
+    anchors:
+      1: Little relevant work, or cannot explain choices in their own project.
+      3: Relevant work with a working explanation of the main choices.
+      5: Strong relevant work, explains trade-offs and shows measured results.
+
+  - id: culture_fit
+    name: Culture fit
+    looks_for: Teamwork and openness, especially how a disagreement was handled.
+    anchors:
+      1: Dismisses others' views or has no way of resolving disagreement.
+      3: Works fine with others and compromises when needed.
+      5: Seeks out other views, resolves disagreement with reasons and credits others.
