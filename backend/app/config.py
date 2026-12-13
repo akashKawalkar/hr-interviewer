@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
@@ -23,6 +23,12 @@ class Settings(BaseSettings):
     supabase_secret_key: SecretStr = SecretStr("")
     hr_passcode: SecretStr = SecretStr("")
     groq_api_key: SecretStr = SecretStr("")
+
+    @field_validator("supabase_url")
+    @classmethod
+    def keep_base_url(cls, url: str) -> str:
+        """Supabase also shows this URL with /rest/v1/ on the end; accept both."""
+        return url.strip().rstrip("/").removesuffix("/rest/v1")
 
     def value(self, name: str) -> str:
         field = getattr(self, name.lower())

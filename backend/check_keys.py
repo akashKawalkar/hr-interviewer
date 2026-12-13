@@ -34,7 +34,7 @@ def check_supabase() -> str | None:
     key = settings.value("SUPABASE_SECRET_KEY")
     if key.startswith("sb_publishable_"):
         return "this is the publishable key; use the secret key (sb_secret_...)"
-    url = settings.value("SUPABASE_URL").rstrip("/")
+    url = settings.value("SUPABASE_URL")
     return check(f"{url}/rest/v1/", {"apikey": key})
 
 
