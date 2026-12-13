@@ -11,6 +11,8 @@ type Candidate = {
   status: string;
   form_submitted: boolean;
   token: string;
+  recommendation: string | null;
+  incomplete: boolean;
 };
 
 // The passcode is remembered only in this browser tab.
@@ -28,6 +30,7 @@ export default function HrPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState("");
+  const [scoring, setScoring] = useState(""); // id of the candidate being scored
 
   function show(code: string, rows: Candidate[]) {
     sessionStorage.setItem(STORED, code);
@@ -73,6 +76,22 @@ export default function HrPage() {
       setError(errorText(e));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function score(id: string) {
+    setError("");
+    setScoring(id);
+    try {
+      await api(`/api/hr/candidates/${id}/scorecard`, {
+        method: "POST",
+        headers: { "X-HR-Passcode": passcode },
+      });
+      show(passcode, await fetchCandidates(passcode));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setScoring("");
     }
   }
 
@@ -147,6 +166,21 @@ export default function HrPage() {
                 {c.email} · {c.status.replace("_", " ")}
                 {c.form_submitted && " · form filled"}
               </p>
+              {c.recommendation && (
+                <p className="text-sm">
+                  AI recommends: <span className="font-medium capitalize">{c.recommendation}</span>
+                  {c.incomplete && " (interview incomplete)"}
+                </p>
+              )}
+              {!c.recommendation && (c.status === "completed" || c.status === "in_progress") && (
+                <button
+                  onClick={() => score(c.id)}
+                  disabled={scoring !== ""}
+                  className="text-sm underline disabled:opacity-50"
+                >
+                  {scoring === c.id ? "Scoring…" : "Generate scorecard"}
+                </button>
+              )}
             </div>
             <button onClick={() => copyLink(c.token)} className="shrink-0 underline">
               {copied === c.token ? "Copied" : "Copy interview link"}

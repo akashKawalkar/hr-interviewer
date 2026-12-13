@@ -73,7 +73,7 @@ class Database:
         """Every candidate with their interview, flags and recommendation, for the dashboard."""
         return self._select(
             "candidates",
-            select="*,interviews(*,flags(*),scorecards(recommendation))",
+            select="*,interviews(*,flags(*),scorecards(recommendation,data))",
             order="created_at.desc",
         )
 
@@ -105,6 +105,9 @@ class Database:
 
     def get_interview(self, interview_id: str) -> dict | None:
         return self._one("interviews", id=f"eq.{interview_id}")
+
+    def get_interview_for_candidate(self, candidate_id: str) -> dict | None:
+        return self._one("interviews", candidate_id=f"eq.{candidate_id}")
 
     def get_interview_by_token(self, token: str) -> dict | None:
         return self._one("interviews", token=f"eq.{token}")

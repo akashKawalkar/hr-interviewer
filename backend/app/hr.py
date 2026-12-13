@@ -2,13 +2,16 @@
 
 import secrets
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel
 
+from app import scorecard
 from app.config import Settings, get_settings
 from app.content import get_content
 from app.db import Database, DatabaseError, get_db
+from app.llm import LLM, LLMError, get_llm
 from app.resume import MAX_BYTES, ResumeError, read_resume
 
 
@@ -33,18 +36,25 @@ class CandidateRow(BaseModel):
     status: str
     form_submitted: bool
     token: str
+    recommendation: str | None  # None until there is a scorecard
+    incomplete: bool
+
+
+def _one(linked):
+    """Supabase gives one object for a one-to-one link; accept a list too."""
+    if isinstance(linked, list):
+        return linked[0] if linked else None
+    return linked
 
 
 @router.get("/candidates")
 def list_candidates(db: Annotated[Database, Depends(get_db)]) -> list[CandidateRow]:
     rows = []
     for candidate in db.list_candidates():
-        # Supabase gives one object for a one-to-one link; accept a list too.
-        interview = candidate["interviews"]
-        if isinstance(interview, list):
-            interview = interview[0] if interview else None
+        interview = _one(candidate["interviews"])
         if not interview:
             continue
+        card = _one(interview.get("scorecards"))
         rows.append(
             CandidateRow(
                 id=candidate["id"],
@@ -53,6 +63,8 @@ def list_candidates(db: Annotated[Database, Depends(get_db)]) -> list[CandidateR
                 status=interview["status"],
                 form_submitted=candidate["form_submitted_at"] is not None,
                 token=interview["token"],
+                recommendation=card["recommendation"] if card else None,
+                incomplete=bool(card and card["data"].get("incomplete")),
             )
         )
     return rows
@@ -90,3 +102,30 @@ def create_candidate(
         db.delete_candidate(candidate["id"])
         raise
     return Created(token=interview["token"])
+
+
+@router.post("/candidates/{candidate_id}/scorecard")
+def make_scorecard(
+    candidate_id: UUID,
+    db: Annotated[Database, Depends(get_db)],
+    llm: Annotated[LLM, Depends(get_llm)],
+) -> dict:
+    """For a failed automatic run, or a candidate who left partway."""
+    interview = db.get_interview_for_candidate(str(candidate_id))
+    if not interview:
+        raise HTTPException(404, "Candidate not found.")
+    if interview.get("final_decision"):
+        raise HTTPException(409, "A final decision is already recorded.")
+    messages = db.list_messages(interview["id"])
+    stale = interview["status"] == "in_progress" and scorecard.is_stale(messages)
+    if interview["status"] != "completed" and not stale:
+        raise HTTPException(
+            409,
+            f"The interview is not finished. An unfinished one can be scored after "
+            f"{scorecard.STALE_AFTER_MINUTES} minutes of silence.",
+        )
+    candidate = db.get_candidate(str(candidate_id))
+    try:
+        return scorecard.create(db, llm, interview, candidate, messages)
+    except LLMError as error:
+        raise HTTPException(502, f"Could not create the scorecard: {error}. Try again.") from error

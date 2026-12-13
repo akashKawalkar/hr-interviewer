@@ -3,10 +3,10 @@
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import engine
+from app import engine, scorecard
 from app.content import Consent, get_consent, get_content
 from app.db import Database, get_db
 from app.llm import LLM, get_llm
@@ -77,7 +77,14 @@ def state_of(
     return state
 
 
-def catch_up(db: Database, llm: LLM, interview: dict, candidate: dict, key: str) -> State:
+def catch_up(
+    db: Database,
+    llm: LLM,
+    interview: dict,
+    candidate: dict,
+    key: str,
+    background: BackgroundTasks,
+) -> State:
     """Says whatever the interviewer still owes, then returns the chat."""
     messages = []
     if key and key == interview.get("session_key"):
@@ -91,13 +98,17 @@ def catch_up(db: Database, llm: LLM, interview: dict, candidate: dict, key: str)
             else:
                 engine.greet(db, interview, candidate)
             interview = db.get_interview(interview["id"])
+            if interview["status"] == "completed":  # it has just ended
+                background.add_task(scorecard.create_in_background, db, llm, interview["id"])
             messages = db.list_messages(interview["id"])
     return state_of(interview, candidate, messages, key)
 
 
 @router.get("")
-def read_state(found: Found, db: Db, llm: Ai, key: Key = "") -> State:
-    return catch_up(db, llm, *found, key)
+def read_state(
+    found: Found, db: Db, llm: Ai, background: BackgroundTasks, key: Key = ""
+) -> State:
+    return catch_up(db, llm, *found, key, background)
 
 
 class Agreement(BaseModel):
@@ -154,7 +165,7 @@ class Start(BaseModel):
 
 
 @router.post("/start")
-def start(body: Start, found: Found, db: Db, llm: Ai) -> State:
+def start(body: Start, found: Found, db: Db, llm: Ai, background: BackgroundTasks) -> State:
     interview, candidate = found
     step = state_of(interview, candidate, key=body.session_key).step
     if step == "ready":
@@ -163,7 +174,7 @@ def start(body: Start, found: Found, db: Db, llm: Ai) -> State:
         )
     elif step != "interview":
         raise HTTPException(409, "This interview cannot be started.")
-    return catch_up(db, llm, interview, candidate, body.session_key)
+    return catch_up(db, llm, interview, candidate, body.session_key, background)
 
 
 class Salary(BaseModel):
@@ -184,18 +195,20 @@ class Answer(BaseModel):
 
 
 @router.post("/messages")
-def send_message(body: Answer, found: Found, db: Db, llm: Ai, key: Key = "") -> State:
+def send_message(
+    body: Answer, found: Found, db: Db, llm: Ai, background: BackgroundTasks, key: Key = ""
+) -> State:
     interview, candidate = found
     step = state_of(interview, candidate, key=key).step
     if step == "closed":  # a resend after the last reply was lost
-        return catch_up(db, llm, interview, candidate, key)
+        return catch_up(db, llm, interview, candidate, key, background)
     if step != "interview":
         raise HTTPException(409, "This interview is not open in this tab.")
 
     messages = db.list_messages(interview["id"])
     if not messages or messages[-1]["sender"] == "candidate":
         # An earlier message still needs its reply. Give that first; the page keeps this draft.
-        return catch_up(db, llm, interview, candidate, key)
+        return catch_up(db, llm, interview, candidate, key, background)
     if any(m["client_msg_id"] == body.client_msg_id for m in messages):
         return state_of(interview, candidate, messages, key)
 
@@ -224,4 +237,4 @@ def send_message(body: Answer, found: Found, db: Db, llm: Ai, key: Key = "") -> 
             "think_seconds": interview["stated"].get("think_seconds"),
         },
     )
-    return catch_up(db, llm, interview, candidate, key)
+    return catch_up(db, llm, interview, candidate, key, background)
