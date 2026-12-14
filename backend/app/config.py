@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr = SecretStr("")
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_backup_model: str = "gemini-3.5-flash"
+    groq_model: str = "openai/gpt-oss-120b"  # stands in for live replies when Gemini fails
 
     @field_validator("llm_provider", mode="before")
     @classmethod

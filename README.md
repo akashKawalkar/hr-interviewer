@@ -9,7 +9,8 @@ the final decision.
 - **Backend:** Python and FastAPI (`backend/`). Only the backend holds keys or talks to the
   database and the AI.
 - **Data:** Supabase (Postgres and file storage)
-- **AI:** Gemini or Claude
+- **AI:** Gemini or Claude. With Gemini and a Groq key, Groq writes a live reply when Gemini fails
+  or takes over 10 seconds; scoring stays on Gemini
 - **Voice:** Kokoro (speaks, on your computer), Smart Turn (notices you have finished, on your
   computer), Silero (detects speech, in the browser), Groq Whisper (speech to text, online)
 

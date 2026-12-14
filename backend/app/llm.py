@@ -1,7 +1,8 @@
 """The only module that talks to an AI provider.
 
 The rest of the app uses Message, Tool and Reply. LLM_PROVIDER in backend/.env picks
-GeminiLLM, ClaudeLLM or, for local testing, ClaudeCodeLLM (in llm_claude_code.py).
+GeminiLLM, ClaudeLLM or, for local testing, ClaudeCodeLLM (in llm_claude_code.py). With Gemini
+and a Groq key, GroqLLM stands in for live replies when Gemini fails.
 """
 
 import base64
@@ -104,12 +105,13 @@ class GeminiLLM:
         model: str,
         client: httpx.Client | None = None,
         backup_model: str | None = None,
+        timeout: float = 20,
     ):
         self._models = [model, backup_model or model]
         self._http = client or httpx.Client(
             base_url="https://generativelanguage.googleapis.com/v1beta",
             headers={"x-goog-api-key": api_key},
-            timeout=20,
+            timeout=timeout,
         )
 
     def generate(
@@ -201,6 +203,56 @@ class GeminiLLM:
         if not text.strip() and not calls:
             raise LLMError("the AI gave an empty answer")
         return Reply(text=text.strip(), tool_calls=calls)
+
+
+class GroqLLM:
+    """The stand-in for live replies. It gives JSON only: no tools and no pictures."""
+
+    def __init__(self, api_key: str, model: str, client: httpx.Client | None = None):
+        self._model = model
+        self._http = client or httpx.Client(
+            base_url="https://api.groq.com/openai/v1",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=10,
+        )
+
+    def generate(
+        self,
+        system: str,
+        messages: list[Message],
+        *,
+        json_schema: dict | None = None,
+        tools: list[Tool] | None = None,
+        attempts: int = 2,
+    ) -> Reply:
+        if tools or not json_schema or any(m.image for m in messages):
+            raise LLMError("the backup AI only writes live replies")
+        body = {
+            "model": self._model,
+            "messages": [{"role": "system", "content": system}]
+            + [{"role": m.role, "content": m.text} for m in messages],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "reply", "schema": json_schema},
+            },
+            "reasoning_effort": "low",
+        }
+        try:
+            response = self._http.post("/chat/completions", json=body)
+            if response.status_code != 200:
+                raise LLMError(f"the backup AI answered HTTP {response.status_code}")
+            choice = response.json()["choices"][0]
+            if choice.get("finish_reason", "stop") != "stop":
+                raise LLMError("the backup AI did not finish its answer")
+            text = (choice["message"]["content"] or "").strip()
+        except httpx.HTTPError as error:
+            problem = f"cannot reach the backup AI ({type(error).__name__})"
+            raise LLMError(problem) from error
+        except (ValueError, KeyError, IndexError, TypeError) as error:
+            raise LLMError("the backup AI sent an unreadable answer") from error
+        if not text:
+            raise LLMError("the backup AI gave an empty answer")
+        return Reply(text=text)
 
 
 def _has_open_object(node: object) -> bool:
@@ -309,8 +361,12 @@ def get_llm() -> LLM:
         return ClaudeCodeLLM(settings.claude_model, settings.value("CLAUDE_CODE_PATH"))
     if settings.llm_provider == "claude":
         return ClaudeLLM(settings.value("ANTHROPIC_API_KEY"), settings.claude_model)
-    return GeminiLLM(
-        settings.value("GEMINI_API_KEY"),
-        settings.gemini_model,
-        backup_model=settings.gemini_backup_model,
-    )
+    key = settings.value("GEMINI_API_KEY")
+    llm = GeminiLLM(key, settings.gemini_model, backup_model=settings.gemini_backup_model)
+    if settings.value("GROQ_API_KEY"):
+        # What a waiting candidate is answered by, in order. Gemini gets less time here.
+        llm.live = (
+            GeminiLLM(key, settings.gemini_model, timeout=10),
+            GroqLLM(settings.value("GROQ_API_KEY"), settings.groq_model),
+        )
+    return llm

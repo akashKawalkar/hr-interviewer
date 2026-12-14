@@ -441,9 +441,10 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
     # The salary reply is scripted, so nothing is ever negotiated. Silence needs no AI.
     if current.stage != "salary" and not skipped:
         system = _system_prompt(candidate, current, upcoming, allowed)
-        # Two single tries of the main model: the candidate is waiting, and the backup can be slow.
-        for attempts in (1, 1):
-            candidate_turn = _ask_ai(llm, system, messages, attempts)
+        # Two single tries: the candidate is waiting. The second is another provider if there is
+        # one, otherwise the main model again, as the backup model can be slow.
+        for model in getattr(llm, "live", (llm, llm)):
+            candidate_turn = _ask_ai(model, system, messages, attempts=1)
             move, source, text = _resolve_turn(candidate_turn, allowed, upcoming, candidate)
             if not candidate_turn:
                 continue
