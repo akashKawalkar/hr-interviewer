@@ -6,8 +6,16 @@ export const RATE = 16000; // what the speech detector gives us
 export type Mic = { flush: () => void; destroy: () => void };
 
 type Listener = {
+  onSound?: () => void; // the first sound that may be speech
   onStart: () => void; // real speech, not a short noise
+  onNoise?: () => void; // it was only a short noise
   onEnd: (audio: Float32Array) => void;
+  onLevel?: (level: number) => void; // loudness from 0 to 1, about 30 times a second
+};
+
+const level = (frame: Float32Array) => {
+  const power = frame.reduce((total, sample) => total + sample * sample, 0) / frame.length;
+  return Math.min(1, Math.sqrt(Math.sqrt(power)) * 2.2);
 };
 
 /** Opens the mic and calls back for each stretch of speech. Throws if the mic cannot be used. */
@@ -27,8 +35,11 @@ export async function openMic(listener: Listener): Promise<Mic> {
     // The mic stays open while paused, so it restarts at once.
     pauseStream: async () => {},
     resumeStream: async (stream) => stream,
+    onSpeechStart: () => listener.onSound?.(),
     onSpeechRealStart: listener.onStart,
+    onVADMisfire: () => listener.onNoise?.(),
     onSpeechEnd: listener.onEnd,
+    onFrameProcessed: (_, frame) => listener.onLevel?.(level(frame)),
   });
   let stream: MediaStream | null = null;
   return {
@@ -71,9 +82,10 @@ export function toWav(parts: Float32Array[]): Blob {
 }
 
 /** Reads the text with the browser's own voice, when ours is not available. */
-function browserVoice(text: string, done: () => void) {
+function browserVoice(text: string, started: () => void, done: () => void) {
   if (!("speechSynthesis" in window)) return done();
   const utterance = new SpeechSynthesisUtterance(text);
+  utterance.onstart = started;
   const voices = speechSynthesis.getVoices().filter((v) => v.lang === "en-US");
   utterance.voice =
     voices.find((v) => /aria|jenny|zira|samantha|female/i.test(v.name)) ?? voices[0] ?? null;
@@ -88,6 +100,7 @@ export function play(
   url: string,
   sessionKey: string,
   fallbackText: string,
+  started: () => void, // sound is actually coming out
   done: () => void,
 ): () => void {
   let stopped = false;
@@ -116,6 +129,7 @@ export function play(
         resolve(played);
       };
       audio = new Audio(source);
+      audio.onplaying = started;
       audio.onended = () => ended(true);
       audio.onerror = () => ended(false);
       audio.play().catch(() => ended(false));
@@ -141,7 +155,7 @@ export function play(
     } catch {
       // Our voice is not available: the browser reads it, unless part was already heard.
       if (stopped) return;
-      if (part === 0) browserVoice(fallbackText, finish);
+      if (part === 0) browserVoice(fallbackText, started, finish);
       else finish();
     }
   })();

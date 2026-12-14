@@ -1,9 +1,9 @@
 # Shown before the candidate gives any details. No consent, no interview.
 # Change the version whenever the wording changes: it is stored with each candidate's consent.
-version: "2"
+version: "3"
 points:
   - An AI interviewer will chat with you and assess your answers. A person makes the hiring decision.
-  - You answer by speaking, so your microphone is on during the interview. You can also type.
+  - You answer by speaking, so your microphone is on during the interview.
   - We collect your resume, the details in the next form, your answers, recordings of your voice and how long you take to respond.
   - Recordings are kept so that the HR team can listen to them.
   - Your voice is turned into text by a third-party service. Your data is processed by a third-party AI service and stored with a third-party database provider.

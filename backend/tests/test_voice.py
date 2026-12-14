@@ -3,6 +3,7 @@ import pytest
 from test_interview import HEADERS, URL, Chat, ChatDatabase, FakeAI
 
 from app import engine
+from app.content import get_content
 from app.db import DatabaseError
 from app.main import app
 from app.voice import audio, stt, tts, turn
@@ -80,6 +81,30 @@ def test_long_messages_are_spoken_in_sentences():
     ]
 
 
+def test_a_fixed_question_sounds_the_same_whatever_comes_before(tmp_path, monkeypatch):
+    monkeypatch.setattr(tts, "RECORDED_DIR", tmp_path)
+    question = "What draws you to this role?"
+    assert tts.parts(f"Sure.\n\n{question}")[-1] == tts.parts(question)[0]
+
+
+def test_fixed_lines_are_prepared_on_disk(tmp_path, monkeypatch):
+    class Kokoro:
+        calls = 0
+
+        def create(self, text, **kwargs):
+            Kokoro.calls += 1
+            return np.zeros(100, dtype=np.float32), audio.RATE
+
+    monkeypatch.setattr(tts, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(tts, "RECORDED_DIR", tmp_path / "none")
+    monkeypatch.setattr(tts, "_kokoro", lambda: Kokoro())
+    monkeypatch.setattr(tts, "_cache", type(tts._cache)())
+    wav = tts.speak("A fixed line for the test.", keep=True)
+    tts._cache.clear()  # as after a restart
+    assert tts.speak("A fixed line for the test.") == wav
+    assert Kokoro.calls == 1
+
+
 def test_speech_is_only_for_this_tab_and_only_the_interviewers_messages(chat, monkeypatch):
     spoken = []
     monkeypatch.setattr(tts, "speak", lambda text: spoken.append(text) or WAV)
@@ -133,14 +158,15 @@ def test_asking_about_the_budget_is_answered_noted_and_not_flagged(chat):
     # the follow-up is still available for the real answer
     chat.ai.scripted_turns = [turn_reply(move="follow_up", question="Which part?")]
     chat.say()
-    assert chat.db.messages[-1]["content"] == "I see. Which part?"
+    assert chat.db.messages[-1]["content"] == "Which part?"
 
 
 def test_an_answer_that_also_asks_still_moves_on(chat):
     chat.start()
     chat.ai.scripted_turns = [turn_reply(asked="company", question_reply="We are in Bengaluru.")]
     chat.say()
-    assert chat.db.messages[-1]["content"] == "We are in Bengaluru. I see. AI question?"
+    next_question = get_content().questions["experienced"][1].text
+    assert chat.db.messages[-1]["content"] == f"We are in Bengaluru.\n\n{next_question}"
 
 
 def test_silence_ends_the_interview(chat):

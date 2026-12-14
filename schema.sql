@@ -63,6 +63,7 @@ alter table interviews add column if not exists session_key text;      -- refres
 alter table interviews add column if not exists environment_check jsonb;
 alter table interviews add column if not exists consented_at timestamptz;
 alter table interviews add column if not exists consent_version text;
+alter table interviews add column if not exists allow_typing boolean not null default false;
 
 create table if not exists salary_bands (
   role     text not null,

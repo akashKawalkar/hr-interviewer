@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { Meter } from "./meter";
 import { type Mic, openMic } from "./mic";
 
 /** Asks the candidate to say something before starting: a dead mic looks like silence. */
@@ -9,6 +10,7 @@ export function MicCheck({ onResult }: { onResult: (works: boolean) => void }) {
   const [status, setStatus] = useState<"idle" | "waiting" | "heard" | "blocked">("idle");
   const mic = useRef<Mic | null>(null);
   const gone = useRef(false);
+  const bar = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     gone.current = false;
@@ -25,10 +27,11 @@ export function MicCheck({ onResult }: { onResult: (works: boolean) => void }) {
         onStart: () => {
           setStatus("heard");
           onResult(true);
-          mic.current?.destroy();
-          mic.current = null;
         },
         onEnd: () => {},
+        onLevel: (level) => {
+          if (bar.current) bar.current.style.transform = `scaleX(${level})`;
+        },
       });
       if (gone.current) opened.destroy();
       else mic.current = opened;
@@ -44,11 +47,18 @@ export function MicCheck({ onResult }: { onResult: (works: boolean) => void }) {
           Check my microphone
         </button>
       )}
-      {status === "waiting" && <p>Allow the microphone if asked, then say “hello”…</p>}
-      {status === "heard" && <p>I can hear you.</p>}
+      {status === "waiting" && (
+        <p>
+          Allow the microphone if asked, then say “hello”. If nothing happens, check which microphone
+          your computer is using, or contact HR.
+        </p>
+      )}
+      {status === "heard" && <p className="font-medium text-emerald-700">I can hear you.</p>}
+      {(status === "waiting" || status === "heard") && <Meter bar={bar} active />}
       {status === "blocked" && (
         <p role="alert">
-          The microphone could not be opened. Allow it in the address bar, then reload the page.
+          The microphone could not be opened. Allow it in the address bar, then reload the page. If
+          it still does not work, contact HR.
         </p>
       )}
     </div>

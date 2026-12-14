@@ -47,6 +47,7 @@ class State(BaseModel):
     messages: list[ChatMessage] = []
     input: Literal["text", "salary"] | None = None  # what the chat should ask for
     think_seconds: int = 15  # how much thought the current question deserves
+    allow_typing: bool = False  # HR's switch, for a candidate who cannot use a microphone
 
 
 def state_of(
@@ -70,6 +71,7 @@ def state_of(
         company=company.name,
         role=candidate["role"],
         consent=get_consent(),
+        allow_typing=bool(interview.get("allow_typing")),
     )
     if same_tab and messages:
         state.messages = [ChatMessage(**m) for m in messages]
@@ -237,9 +239,11 @@ def send_message(
     elif body.unclear_audio:
         content = engine.UNCLEAR_AUDIO
     elif body.text:
+        if not body.voice and not interview.get("allow_typing"):
+            raise HTTPException(403, "Please answer aloud. Contact HR if you cannot.")
         content = body.text
     else:
-        raise HTTPException(422, "Type an answer first.")
+        raise HTTPException(422, "The answer is empty.")
 
     metrics = {
         "first_key_ms": body.first_key_ms,

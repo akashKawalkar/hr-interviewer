@@ -75,13 +75,22 @@ def first_name(candidate: dict) -> str:
     return candidate["name"].split()[0]
 
 
+SALARY_BOXES = "Please use the boxes below."
+BACK_TO_QUESTION = "Back to my question."
+
+
+def introduction(role: str) -> str:
+    return (
+        f"I'm the AI interviewer for the {role} role at {get_content().company.name}. This takes "
+        "about 20 minutes. There are no trick questions, so take your time."
+    )
+
+
 def greet(db: Database, interview: dict, candidate: dict) -> None:
     question = questions_for(candidate)[0]
-    company = get_content().company
+    # Paragraphs are spoken separately, so only the name has to be generated live.
     text = (
-        f"Hello {first_name(candidate)}, I'm the AI interviewer for the {candidate['role']} role "
-        f"at {company.name}. This takes about 20 minutes. There are no trick questions, so take "
-        f"your time.\n\n{question.text}"
+        f"Hello {first_name(candidate)}.\n\n{introduction(candidate['role'])}\n\n{question.text}"
     )
     saved = db.save_agent_turn(
         interview["id"],
@@ -120,10 +129,7 @@ def _system_prompt(
     if upcoming:
         task = "Allowed moves:\n" + "\n".join(moves[m] for m in allowed)
         if "next" in allowed:
-            task += (
-                f'\nOnly if you choose "next", put this question in "question", reworded naturally '
-                f'but with the same meaning: "{upcoming.text}"'
-            )
+            task += '\nIf you choose "next", leave "question" empty: the next question is already written.'
         if len(allowed) > 1:
             task += '\nA follow-up or challenge stays on the current topic. Do not change subject.'
     else:
@@ -136,10 +142,10 @@ def _system_prompt(
 {company.location}. {company.about} Values: {", ".join(company.values)}. Role: {company.role}.
 
 Rules:
-- Ask one question at a time, in plain English, and keep it short.
+- Ask one question at a time, in plain English, in at most 12 words. It is spoken aloud.
 - Be gentler if the candidate seems nervous or brief, and go a little deeper if they are confident.
-- "acknowledgement" is a few words, the way a person would react ("Thanks, that helps.", "Got it."). \
-Vary it. Never summarise or repeat their answer back. No praise or judgement. It may be empty.
+- "acknowledgement": leave it empty, except after the last question. The candidate has already \
+heard "Got it".
 - Never mention scores, assessment or how they are doing.
 - Never discuss salary, pay bands or the outcome.
 - Never ask about age, religion, marital status or family. If they mention any of these, do not \
@@ -191,7 +197,9 @@ def _resolve_turn(
     """Picks the next move, source and message text for a turn (or scripted fallback)."""
     move: Move = "next"
     source = "script"
-    if turn and turn.move in allowed and (turn.question.strip() or not upcoming):
+    # Only follow-ups and challenges are worded live. Main questions are fixed, so that their
+    # audio is ready in advance.
+    if turn and turn.move != "next" and turn.move in allowed and turn.question.strip():
         move, source = turn.move, "llm"
     if turn and turn.evasive and move == "next" and "follow_up" in allowed:
         move, source = "follow_up", "script"
@@ -200,15 +208,17 @@ def _resolve_turn(
         source = "script"
 
     if source == "llm" and turn:
-        text = f"{turn.acknowledgement.strip()} {turn.question.strip() if upcoming else ''}".strip()
+        text = turn.question.strip()
     elif move == "follow_up":
         text = SCRIPTED_FOLLOW_UP
     elif move == "challenge":
         text = SCRIPTED_CHALLENGE
     elif upcoming:
-        text = f"Thank you. {upcoming.text}"
+        text = upcoming.text
     else:
-        text = ""
+        text = turn.acknowledgement.strip() if turn and turn.move == "next" else ""
+        if text:
+            source = "llm"
     if not text:
         text = (
             f"Thank you for your time today, {first_name(candidate)}. That is the end of the "
@@ -276,7 +286,7 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
     if current.stage != "salary" and not skipped:
         system = _system_prompt(candidate, current, upcoming, allowed)
         # The second call gets one try only, so the reply stays within the request time limit.
-        for attempts in (3, 1):
+        for attempts in (2, 1):
             candidate_turn = _ask_ai(llm, system, messages, attempts)
             move, source, text = _resolve_turn(candidate_turn, allowed, upcoming, candidate)
             if source != "llm" or not has_prohibited_topic(text, candidate["name"]):
@@ -294,13 +304,13 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
             _stay(db, interview, stated, current, last, turn, reply)
             return
         if reply and turn.asked != "clarify":  # they answered and also asked
-            text = f"{reply} {text}"
+            text = f"{reply}\n\n{text}"
 
     think_seconds = upcoming.think_seconds if upcoming else 0
 
     # The salary question is always put in our own words.
     if move == "next" and upcoming and upcoming.stage == "salary":
-        text = f"Thank you. {upcoming.text} Please use the boxes below."
+        text = f"{upcoming.text}\n\n{SALARY_BOXES}"
 
     if move == "next":
         question, status = upcoming or current, "in_progress" if upcoming else "completed"
@@ -363,7 +373,7 @@ def _stay(
     elif turn.asked == "clarify":
         text = reply
     else:
-        text = f"{reply} Back to my question: {current.text}"
+        text = f"{reply}\n\n{BACK_TO_QUESTION}\n\n{current.text}"
     stated["asides"] = stated.get("asides", []) + [last["id"]]
     stated["think_seconds"] = current.think_seconds
     saved = db.save_agent_turn(

@@ -19,3 +19,4 @@ node_modules/
 
 # Voice models, downloaded once by setup
 /backend/models/
+/backend/voice_cache/

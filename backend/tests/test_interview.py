@@ -25,6 +25,7 @@ class ChatDatabase(FakeDatabase):
         self.candidate |= {"experience_years": experience, "form_submitted_at": "now"}
         self.create_interview("c1")
         self.interview |= {"consented_at": "now", "stage": "verify", "question_id": None}
+        self.interview["allow_typing"] = True  # most tests answer in text
         self.messages, self.flags = [], []
         self.started = datetime.now(UTC)
         self.bands = {
@@ -133,6 +134,20 @@ def chat():
 
 def ids():
     return [q.id for q in get_content().questions["experienced"]]
+
+
+def test_typing_is_refused_unless_hr_allows_it(chat):
+    chat.db.interview["allow_typing"] = False
+    chat.start()
+    assert chat.say().status_code == 403
+    assert len(chat.db.messages) == 1
+    assert chat.say(voice={"recordings": []}).status_code == 200
+
+
+def test_main_questions_keep_their_fixed_wording(chat):
+    chat.start()
+    chat.say()
+    assert chat.db.messages[-1]["content"] == get_content().questions["experienced"][1].text
 
 
 def test_start_greets_and_only_that_tab_can_continue(chat):
@@ -427,7 +442,7 @@ def test_blocked_first_reply_followed_by_clean_reply_uses_clean_reply(chat):
     clean_turn = {
         "answered": True,
         "evasive": False,
-        "move": "next",
+        "move": "follow_up",
         "acknowledgement": "Thanks.",
         "question": "When can you join?",
         "think_seconds": 5,
@@ -437,8 +452,8 @@ def test_blocked_first_reply_followed_by_clean_reply_uses_clean_reply(chat):
     state = chat.say("I built the search part myself.").json()
     assert len(chat.ai.calls) == 2
     assert chat.db.messages[-1]["source"] == "llm"
-    assert "When can you join?" in state["messages"][-1]["content"]
-    assert chat.db.interview["question_id"] == ids()[1]
+    assert state["messages"][-1]["content"] == "When can you join?"
+    assert chat.db.interview["question_id"] == ids()[0]
     assert [o["note"] for o in chat.db.interview["stated"]["observations"]] == ["built it"]
 
 
@@ -485,3 +500,15 @@ def test_volunteered_family_observations_are_dropped_transcript_unchanged(chat):
     assert [o["note"] for o in chat.db.interview["stated"]["observations"]] == [
         "led database migration"
     ]
+
+
+def test_only_hr_can_allow_typing(chat):
+    candidate = "11111111-1111-1111-1111-111111111111"
+    chat.db.get_interview_for_candidate = lambda _: chat.db.interview
+    app.dependency_overrides[get_settings] = lambda: Settings(_env_file=None, hr_passcode="letmein")
+    chat.db.interview["allow_typing"] = False
+    url = f"/api/hr/candidates/{candidate}/typing"
+    assert chat.client.post(url, json={"allowed": True}).status_code == 401
+    saved = chat.client.post(url, json={"allowed": True}, headers={"X-HR-Passcode": "letmein"})
+    assert saved.status_code == 200 and chat.db.interview["allow_typing"] is True
+    assert chat.client.post(f"{URL}/start", json={"session_key": KEY}).json()["allow_typing"] is True

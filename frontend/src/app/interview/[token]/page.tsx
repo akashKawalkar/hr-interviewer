@@ -17,6 +17,7 @@ export type State = {
   messages: { sender: "agent" | "candidate"; content: string; client_msg_id: string | null }[];
   input: "text" | "salary" | null;
   think_seconds: number;
+  allow_typing: boolean;
 };
 
 export default function InterviewPage({ params }: PageProps<"/interview/[token]">) {
@@ -155,7 +156,7 @@ export default function InterviewPage({ params }: PageProps<"/interview/[token]"
           >
             {starting ? "Starting…" : "Start the interview"}
           </button>
-          {!micWorks && (
+          {!micWorks && state.allow_typing && (
             <button onClick={start} disabled={starting} className="ml-4 text-sm underline">
               My microphone does not work: start and type
             </button>

@@ -145,7 +145,8 @@ export function Chat({ url, sessionKey, state, onState, resumed }: Props) {
         sessionKey={sessionKey}
         state={state}
         onState={onState}
-        typing={typing}
+        sending={sending !== null}
+        typing={typing && state.allow_typing}
         onTyping={(next, why) => {
           setTyping(next);
           setNote(why ?? "");
@@ -161,7 +162,7 @@ export function Chat({ url, sessionKey, state, onState, resumed }: Props) {
       />
       {note && <p className="mt-3 text-sm text-amber-700">{note}</p>}
 
-      {state.input === "text" && typing && (
+      {state.input === "text" && typing && state.allow_typing && (
         <div className="mt-4 flex items-end gap-3">
           <textarea
             aria-label="Your answer"

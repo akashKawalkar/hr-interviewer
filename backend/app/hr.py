@@ -40,6 +40,7 @@ class CandidateRow(BaseModel):
     hold_reasons: list[str]
     decision: str | None  # the human one
     open_flags: int
+    allow_typing: bool
 
 
 def _one(linked):
@@ -69,6 +70,7 @@ def list_candidates(db: Annotated[Database, Depends(get_db)]) -> list[CandidateR
                 hold_reasons=card["data"].get("hold_reasons", []) if card else [],
                 decision=interview.get("final_decision"),
                 open_flags=sum(f["status"] == "open" for f in interview.get("flags", [])),
+                allow_typing=bool(interview.get("allow_typing")),
             )
         )
     return rows
@@ -190,6 +192,19 @@ def record_decision(
     db: Annotated[Database, Depends(get_db)],
 ) -> dict:
     decisions.decide(db, _interview(db, candidate_id), choice)
+    return {"saved": True}
+
+
+class Typing(BaseModel):
+    allowed: bool
+
+
+@router.post("/candidates/{candidate_id}/typing")
+def set_typing(
+    candidate_id: UUID, typing: Typing, db: Annotated[Database, Depends(get_db)]
+) -> dict:
+    """Lets one candidate type their answers instead of speaking."""
+    db.update_interview(_interview(db, candidate_id)["id"], {"allow_typing": typing.allowed})
     return {"saved": True}
 
 

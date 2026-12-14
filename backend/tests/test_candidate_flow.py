@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pdf_helpers import blank_pdf, text_pdf
 
+from app.content import get_consent
 from app.config import Settings, get_settings
 from app.db import DatabaseError, get_db
 from app.llm import get_llm
@@ -121,8 +122,9 @@ def test_consent_then_form_once(client, db):
 
     stale = client.post("/api/interview/tok/consent", json={"version": "0"})
     assert stale.status_code == 409
-    agreed = client.post("/api/interview/tok/consent", json={"version": "2"})
-    assert agreed.json()["step"] == "form" and db.interview["consent_version"] == "2"
+    version = get_consent().version
+    agreed = client.post("/api/interview/tok/consent", json={"version": version})
+    assert agreed.json()["step"] == "form" and db.interview["consent_version"] == version
 
     sent = client.post("/api/interview/tok/form", json=FORM)
     assert sent.json()["step"] == "ready" and db.candidate["expected_ctc"] == 1200000

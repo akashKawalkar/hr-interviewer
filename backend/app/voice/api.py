@@ -1,6 +1,7 @@
 """Voice endpoints behind the candidate's link. All of them need the tab that started."""
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Response
@@ -15,6 +16,8 @@ MAX_AUDIO_BYTES = 10_000_000  # about five minutes at 16 kHz
 
 # Fixed things the interviewer says. Each can be replaced by a recording (see tts.line_file).
 LINES = {
+    "got_it": "Got it.",
+    "skip": "Sorry, I still couldn't catch that. Let's move on.",
     "repeat": "Sorry, I didn't catch that. Could you say it again?",
     "type_instead": "Sorry, I still couldn't catch that. Please type your answer instead.",
     "check_in": "Are you still there? Take your time, but the interview will end soon if I hear nothing.",
@@ -101,15 +104,18 @@ def transcribe(
 ) -> Heard:
     _samples(recording)
     path = None
-    try:
-        path = db.upload_recording(interview["id"], recording)
-    except DatabaseError as error:  # the interview matters more than the recording
-        logging.getLogger("uvicorn.error").error("Recording not kept: %s", error)
-    try:
-        heard = stt.transcribe(settings.value("GROQ_API_KEY"), recording)
-    except stt.TranscriptionError as error:
-        logging.getLogger("uvicorn.error").warning("Transcription failed: %s", error)
-        raise HTTPException(502, "Could not turn your speech into text.") from error
+    # Saved while it is being transcribed, so the candidate waits for only one of the two.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        upload = pool.submit(db.upload_recording, interview["id"], recording)
+        try:
+            heard = stt.transcribe(settings.value("GROQ_API_KEY"), recording)
+        except stt.TranscriptionError as error:
+            logging.getLogger("uvicorn.error").warning("Transcription failed: %s", error)
+            raise HTTPException(502, "Could not turn your speech into text.") from error
+        try:
+            path = upload.result()
+        except DatabaseError as error:  # the interview matters more than the recording
+            logging.getLogger("uvicorn.error").error("Recording not kept: %s", error)
     return Heard(**heard.model_dump(), recording=path)
 
 

@@ -1,4 +1,6 @@
 import logging
+import threading
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
@@ -9,8 +11,17 @@ from app import candidate, hr
 from app.config import Settings, get_settings
 from app.db import DatabaseError
 from app.voice import api as voice_api
+from app.voice.prepare import prepare
 
-app = FastAPI(title="HR Interviewer Agent")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if get_settings().voice_enabled:
+        threading.Thread(target=prepare, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="HR Interviewer Agent", lifespan=lifespan)
 app.include_router(hr.router)
 app.include_router(candidate.router)
 app.include_router(voice_api.router)

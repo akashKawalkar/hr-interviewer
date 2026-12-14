@@ -16,6 +16,7 @@ type Candidate = {
   hold_reasons: string[];
   decision: string | null;
   open_flags: number;
+  allow_typing: boolean;
 };
 
 // The passcode is remembered only in this browser tab.
@@ -95,6 +96,20 @@ export default function HrPage() {
       setError(errorText(e));
     } finally {
       setScoring("");
+    }
+  }
+
+  async function allowTyping(id: string, allowed: boolean) {
+    setError("");
+    try {
+      await api(`/api/hr/candidates/${id}/typing`, {
+        method: "POST",
+        headers: { "X-HR-Passcode": passcode, "Content-Type": "application/json" },
+        body: JSON.stringify({ allowed }),
+      });
+      show(passcode, await fetchCandidates(passcode));
+    } catch (e) {
+      setError(errorText(e));
     }
   }
 
@@ -203,6 +218,16 @@ export default function HrPage() {
                 <p className="text-sm text-red-700">
                   {c.open_flags} {c.open_flags === 1 ? "flag" : "flags"} to review
                 </p>
+              )}
+              {(c.status === "invited" || c.status === "in_progress") && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={c.allow_typing}
+                    onChange={(e) => allowTyping(c.id, e.target.checked)}
+                  />
+                  Allow typing (only if they cannot use a microphone)
+                </label>
               )}
               {!c.recommendation && c.status !== "invited" && (
                 <button

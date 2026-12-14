@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { api } from "@/lib/api";
 
+import { Meter } from "./meter";
 import { type Mic, openMic, play, RATE, toWav } from "./mic";
 import type { State } from "./page";
 
@@ -17,16 +18,20 @@ type Props = {
   sessionKey: string;
   state: State;
   onState: (state: State) => void;
-  /** The candidate is typing instead. Questions are still read out. */
+  /** An answer is on its way to the server. */
+  sending: boolean;
+  /** The candidate is typing instead, which HR has to allow. Questions are still read out. */
   typing: boolean;
   onTyping: (typing: boolean, note?: string) => void;
   /** True when the answer reached the server. */
   onSpoken: (answer: SpokenAnswer) => Promise<boolean>;
-  onSkipUnclear: () => void;
+  onSkipUnclear: () => Promise<boolean>;
   /** The interviewer has finished speaking, or the candidate has started. */
   onListening: () => void;
   onSpeechStart: () => void;
 };
+
+type Phase = "thinking" | "speaking" | "listening";
 
 // How long to wait after the candidate stops, in ms: [sounds finished, sounds unfinished].
 const WAITS: Record<number, [number, number]> = {
@@ -34,7 +39,7 @@ const WAITS: Record<number, [number, number]> = {
   15: [2000, 6000],
   30: [3000, 8000],
 };
-const COUNTDOWN_MS = 3000; // always this long to see the words before they are sent
+const COUNTDOWN_MS = 2000; // always this long to see the words before they are sent
 const CHECK_IN_MS = 20_000;
 const CHECK_IN_TECHNICAL_MS = 40_000;
 const END_WARNING_MS = 30_000;
@@ -42,8 +47,12 @@ const LIMIT_MS = 180_000; // then move on at the next pause
 const AMBER_MS = 150_000;
 const NOISE_MS = 1200; // an unclear sound shorter than this is just a noise
 const QUIET_MS = 800; // the detector reports the end of speech this long after it
+const OVERLAP_MS = 400; // speech that began over the interviewer must go on this long into our turn
+const LEAD_MS = 1000; // and this much of what came before the turn is kept
 
 const LINES = {
+  got_it: "Got it.",
+  skip: "Sorry, I still couldn't catch that. Let's move on.",
   repeat: "Sorry, I didn't catch that. Could you say it again?",
   type_instead: "Sorry, I still couldn't catch that. Please type your answer instead.",
   check_in: "Are you still there? Take your time, but the interview will end soon if I hear nothing.",
@@ -67,23 +76,32 @@ const fresh = () => ({
 
 export function Voice(props: Props) {
   const { state, url, sessionKey, typing } = props;
-  const [speaking, setSpeaking] = useState(false);
+  const [phase, setPhaseState] = useState<Phase>("thinking");
+  const [hearing, setHearing] = useState(false); // sound that may be speech, right now
+  const [micReady, setMicReady] = useState(false);
   const [micError, setMicError] = useState("");
+  const [note, setNote] = useState("");
   const [words, setWords] = useState("");
   const [countdown, setCountdown] = useState<number | null>(null);
   const [ending, setEnding] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState<number | null>(null);
   const [failed, setFailed] = useState(false); // the answer did not reach the server
   const [offerSkip, setOfferSkip] = useState(false);
+  const [loading, setLoading] = useState(false); // the question's audio is still being made
 
   const mic = useRef<Mic | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
   const answer = useRef(fresh());
+  const phaseRef = useRef<Phase>("thinking"); // the mic's answers count only when "listening"
+  const turn = useRef(0); // goes up with each question, so that late work is dropped
   const talking = useRef(false);
-  const busy = useRef(false); // speaking or sending: the mic is ignored
-  const stop = useRef<(() => void) | null>(null);
+  const beganEarly = useRef(false); // this stretch of speech started before our turn
+  const openedAt = useRef(0);
   const listenSince = useRef(0);
   const warnedAt = useRef<number | null>(null);
   const failures = useRef(0);
+  const acknowledged = useRef<Promise<void>>(Promise.resolve()); // the next question waits for it
+  const stop = useRef<(() => void) | null>(null);
   const latest = useRef(props);
   useEffect(() => {
     latest.current = props;
@@ -91,9 +109,13 @@ export function Voice(props: Props) {
 
   const headers = { "X-Session-Key": sessionKey };
 
+  function setPhase(next: Phase) {
+    phaseRef.current = next;
+    setPhaseState(next);
+  }
+
   function clearAnswer() {
     answer.current = fresh();
-    talking.current = false;
     listenSince.current = performance.now();
     setWords("");
     setCountdown(null);
@@ -101,30 +123,34 @@ export function Voice(props: Props) {
     setFailed(false);
   }
 
-  function say(path: string, text: string, then?: () => void) {
+  /** Plays a line and resolves when it ends or is skipped. `show` marks the screen "Speaking". */
+  function say(path: string, text: string, show = true) {
     stop.current?.();
-    busy.current = true;
-    setSpeaking(true);
-    const done = () => {
-      stop.current = null;
-      busy.current = false;
-      setSpeaking(false);
-      then?.();
-    };
-    const cut = play(`${url}/voice/${path}`, sessionKey, text, done);
-    stop.current = () => {
-      cut();
-      done();
-    };
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        stop.current = null;
+        resolve();
+      };
+      const started = () => {
+        setLoading(false);
+        if (show) setPhase("speaking");
+      };
+      const cut = play(`${url}/voice/${path}`, sessionKey, text, started, done);
+      stop.current = () => {
+        cut();
+        done();
+      };
+    });
   }
 
-  const sayLine = (name: keyof typeof LINES, then?: () => void) =>
-    say(`lines/${name}`, LINES[name], then);
+  const sayLine = (name: keyof typeof LINES, show = true) =>
+    say(`lines/${name}`, LINES[name], show);
 
   function startListening() {
-    listenSince.current = performance.now();
+    openedAt.current = listenSince.current = performance.now();
     warnedAt.current = null;
     setEnding(null);
+    setPhase("listening");
     latest.current.onListening();
   }
 
@@ -136,6 +162,7 @@ export function Voice(props: Props) {
     current.quietSince = performance.now() - QUIET_MS;
     current.finished = null;
     current.pending += 1;
+    const stretch = current.parts.length;
 
     const post = <T,>(path: string, body: Blob) =>
       api<T>(`${url}/voice/${path}`, {
@@ -146,7 +173,9 @@ export function Voice(props: Props) {
 
     // Smart Turn hears the end of the whole answer, not only the last stretch.
     void post<{ probability: number | null }>("turn", toWav(current.parts.slice(-6)))
-      .then((turn) => (current.finished = turn.probability))
+      .then((result) => {
+        if (stretch === current.parts.length) current.finished = result.probability;
+      })
       .catch(() => {});
 
     const index = current.texts.push("") - 1;
@@ -161,12 +190,16 @@ export function Voice(props: Props) {
         current.texts[index] = result.text;
         current.wordsAt = performance.now();
         setWords(current.texts.filter(Boolean).join(" "));
+        setNote("");
       } else if (ms >= NOISE_MS) {
         current.unclear = true;
       }
     } catch {
-      if (answer.current === current) {
+      if (answer.current !== current) return;
+      if (latest.current.state.allow_typing) {
         latest.current.onTyping(true, "Speech to text is not working. Please type your answer.");
+      } else {
+        setNote("That did not come through. Please say it again, or contact HR if this continues.");
       }
     } finally {
       current.transcribeMs += performance.now() - started;
@@ -176,11 +209,12 @@ export function Voice(props: Props) {
 
   async function submit(text: string, wrapUp: boolean) {
     const current = answer.current;
-    busy.current = true;
+    const asked = turn.current;
+    setPhase("thinking");
     setCountdown(null);
     setFailed(false);
-    if (wrapUp) await new Promise<void>((resolve) => sayLine("wrap_up", resolve));
-    busy.current = true;
+    // Said at once, while the next question is prepared.
+    acknowledged.current = wrapUp ? sayLine("wrap_up") : sayLine("got_it", false);
     const sent = await latest.current.onSpoken({
       text: text.slice(0, 4000),
       voice: {
@@ -189,38 +223,71 @@ export function Voice(props: Props) {
         transcribe_ms: Math.round(current.transcribeMs),
       },
     });
-    if (answer.current !== current) return; // the next question has already arrived
-    busy.current = false;
-    if (sent) clearAnswer();
-    else {
-      current.force = false;
-      setFailed(true);
-    }
+    if (sent || turn.current !== asked) return; // the next question takes over
+    await acknowledged.current;
+    if (turn.current !== asked) return;
+    current.force = false;
+    setFailed(true);
+    setPhase("listening");
+  }
+
+  /** Twice not understood, and typing is not allowed: move on without a score. */
+  async function skipUnclear() {
+    const asked = turn.current;
+    setPhase("thinking");
+    acknowledged.current = sayLine("skip");
+    const sent = await latest.current.onSkipUnclear();
+    if (!sent && turn.current === asked) startListening();
+  }
+
+  async function checkIn() {
+    const asked = turn.current;
+    setPhase("thinking");
+    await sayLine("check_in");
+    if (turn.current !== asked) return;
+    openedAt.current = warnedAt.current = performance.now();
+    setPhase("listening");
+  }
+
+  async function askToRepeat() {
+    const asked = turn.current;
+    setPhase("thinking");
+    await sayLine("repeat");
+    if (turn.current === asked) startListening();
+  }
+
+  async function askToType() {
+    const asked = turn.current;
+    setOfferSkip(true);
+    setPhase("thinking");
+    await sayLine("type_instead");
+    if (turn.current !== asked) return;
+    startListening();
+    latest.current.onTyping(true);
   }
 
   /** Runs a few times a second and decides what the silence means. */
   function tick() {
-    const { state, typing } = latest.current;
+    const { state, typing, sending } = latest.current;
     const current = answer.current;
     const now = performance.now();
-    if (busy.current || typing || state.input !== "text" || !mic.current || failed) return;
+    if (phaseRef.current !== "listening" || sending || failed) return;
+    if (typing || state.input !== "text" || !mic.current) return;
 
     if (current.startedAt === null) {
       if (talking.current) return;
       if (warnedAt.current === null) {
         const patience = state.think_seconds >= 30 ? CHECK_IN_TECHNICAL_MS : CHECK_IN_MS;
-        if (now - listenSince.current > patience) {
-          sayLine("check_in", () => (warnedAt.current = performance.now()));
-        }
+        if (now - listenSince.current > patience) void checkIn();
         return;
       }
       const left = END_WARNING_MS - (now - warnedAt.current);
       setEnding(Math.max(0, Math.ceil(left / 1000)));
       if (left <= 0) {
-        busy.current = true;
+        setPhase("thinking");
         api<State>(`${url}/voice/no-response`, { method: "POST", headers })
           .then(latest.current.onState)
-          .catch(() => (busy.current = false));
+          .catch(() => setPhase("listening"));
       }
       return;
     }
@@ -239,11 +306,9 @@ export function Voice(props: Props) {
       clearAnswer();
       if (!unclear) return; // a noise
       failures.current += 1;
-      if (failures.current === 1) sayLine("repeat", startListening);
-      else {
-        setOfferSkip(true);
-        sayLine("type_instead", () => latest.current.onTyping(true));
-      }
+      if (failures.current === 1) void askToRepeat();
+      else if (state.allow_typing) void askToType();
+      else void skipUnclear();
       return;
     }
 
@@ -262,38 +327,71 @@ export function Voice(props: Props) {
     tickRef.current = tick;
   });
 
+  const answering = () => {
+    const { state, typing, sending } = latest.current;
+    return phaseRef.current === "listening" && !sending && !typing && state.input === "text";
+  };
+
+  function quiet() {
+    talking.current = false;
+    setHearing(false);
+  }
+
   useEffect(() => {
     let closed = false;
+    const turns = turn;
     if (latest.current.state.step === "closed") return;
     openMic({
-      onStart: () => {
-        const { state, typing } = latest.current;
-        if (busy.current || typing || state.input !== "text") return;
+      onSound: () => {
         talking.current = true;
+        beganEarly.current = phaseRef.current !== "listening";
+        setHearing(true);
+        setCountdown(null); // the first sound stops the countdown
+      },
+      onStart: () => {
+        if (!answering()) return;
         answer.current.startedAt ??= performance.now();
         warnedAt.current = null;
         setEnding(null);
-        setCountdown(null);
         latest.current.onSpeechStart();
       },
+      onNoise: () => {
+        quiet();
+        answer.current.wordsAt = performance.now(); // the countdown starts again
+      },
       onEnd: (samples) => {
-        if (!talking.current) return; // it began while the interviewer was speaking
-        talking.current = false;
-        if (!busy.current && !latest.current.typing) void heard(samples);
+        quiet();
+        if (!answering()) return;
+        const now = performance.now();
+        const ours = now - openedAt.current;
+        if (beganEarly.current) {
+          // It began over the interviewer. Keep the part that belongs to this turn.
+          if (ours < QUIET_MS + OVERLAP_MS) return;
+          samples = samples.slice(-Math.ceil(((ours + LEAD_MS) / 1000) * RATE));
+          warnedAt.current = null;
+          setEnding(null);
+        }
+        answer.current.startedAt ??= now - (samples.length / RATE) * 1000;
+        void heard(samples);
+      },
+      onLevel: (level) => {
+        if (bar.current) bar.current.style.transform = `scaleX(${level})`;
       },
     })
       .then((opened) => {
         if (closed) return opened.destroy();
         mic.current = opened;
-        startListening();
+        setMicReady(true);
+        listenSince.current = performance.now();
       })
       .catch(() => {
         setMicError("The microphone could not be opened.");
-        latest.current.onTyping(true);
+        if (latest.current.state.allow_typing) latest.current.onTyping(true);
       });
-    const timer = setInterval(() => tickRef.current(), 200);
+    const timer = setInterval(() => tickRef.current(), 100);
     return () => {
       closed = true;
+      turns.current += 1;
       clearInterval(timer);
       stop.current?.();
       mic.current?.destroy();
@@ -308,13 +406,22 @@ export function Voice(props: Props) {
   useEffect(() => {
     const last = latest.current.state.messages[count - 1];
     if (!last || last.sender !== "agent") return;
+    const asked = ++turn.current;
     clearAnswer();
     failures.current = 0;
     setOfferSkip(false);
-    say(`speech/${count - 1}`, last.content, () => {
+    setNote("");
+    setPhase("thinking");
+    void (async () => {
+      await acknowledged.current;
+      if (turn.current !== asked) return;
+      setLoading(true);
+      await say(`speech/${count - 1}`, last.content);
+      if (turn.current !== asked) return;
+      setLoading(false);
       startListening();
       if (latest.current.state.step === "closed") mic.current?.destroy();
-    });
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [count]);
 
@@ -325,48 +432,94 @@ export function Voice(props: Props) {
     }
   }
 
+  const skipVoice = (
+    <button onClick={() => stop.current?.()} className="text-sm underline">
+      Skip
+    </button>
+  );
+
   if (state.step === "closed") {
-    return speaking ? (
-      <button onClick={() => stop.current?.()} className="mt-4 underline">
-        Skip
-      </button>
-    ) : null;
+    return phase === "speaking" ? <div className="mt-4">{skipVoice}</div> : null;
   }
 
-  const listening = !speaking && !typing && state.input === "text" && !micError;
-  const remaining = elapsed === null ? null : Math.max(0, LIMIT_MS - elapsed);
+  const thinking = phase === "thinking" || props.sending;
+  const listening = !thinking && phase === "listening";
+  const open = listening && !typing && state.input === "text" && !micError;
+  const started = elapsed !== null;
+  const status = micError
+    ? "Microphone not available"
+    : thinking
+      ? "Thinking…"
+      : phase === "speaking"
+        ? "Speaking"
+        : typing
+          ? "Your turn: type your answer"
+          : state.input === "salary"
+            ? "Your turn: fill in the boxes below"
+            : !micReady
+              ? "Starting your microphone…"
+              : hearing
+                ? "Hearing you"
+                : started
+                  ? "Got it"
+                  : "Your turn";
+  const dot =
+    phase === "speaking" && !thinking
+      ? "bg-sky-500"
+      : open && micReady
+        ? "bg-emerald-500"
+        : "bg-zinc-400";
 
   return (
-    <div className="mt-4 space-y-3">
-      {micError && <p className="text-sm text-red-700">{micError}</p>}
-      <div className="flex items-center gap-4">
-        <p className="font-semibold" aria-live="polite">
-          {speaking ? "Interviewer speaking" : listening ? "Listening" : ""}
+    <div className="sticky bottom-0 mt-4 space-y-3 border-t border-zinc-200 bg-white py-3">
+      {micError && (
+        <p role="alert" className="text-sm text-red-700">
+          {micError}{" "}
+          {state.allow_typing
+            ? "You can type your answers."
+            : "Allow it in the address bar and reload the page, or contact HR."}
         </p>
-        {speaking && (
-          <button onClick={() => stop.current?.()} className="underline">
-            Skip
-          </button>
+      )}
+      <div className="flex min-h-10 items-center gap-3">
+        <span
+          aria-hidden="true"
+          className={`h-3 w-3 shrink-0 rounded-full ${dot} ${thinking || hearing ? "animate-pulse" : ""}`}
+        />
+        <p className="text-xl font-semibold" aria-live="polite">
+          {status}
+        </p>
+        {open && countdown !== null && (
+          <p className="text-sm text-zinc-500">
+            Sending in {countdown}… keep talking to add more
+          </p>
         )}
-        {listening && remaining !== null && <Ring remaining={remaining} />}
+        <div className="ml-auto flex items-center gap-4">
+          {phase === "speaking" && !thinking && skipVoice}
+          {thinking && loading && !props.sending && (
+            <button onClick={() => stop.current?.()} className="text-sm underline">
+              Answer now
+            </button>
+          )}
+          {open && <Ring remaining={elapsed === null ? LIMIT_MS : Math.max(0, LIMIT_MS - elapsed)} />}
+        </div>
       </div>
+      {open && <Meter bar={bar} active={hearing} />}
 
-      {listening && words && (
+      {open && words && (
         <p className="ml-auto w-fit max-w-[85%] rounded-lg border border-zinc-300 px-4 py-2">
           {words}
         </p>
       )}
-      {listening && countdown !== null && (
-        <p className="text-right text-sm text-zinc-500">Sending in {countdown}…</p>
-      )}
-      {listening && ending !== null && (
+      {note && <p className="text-sm text-amber-700">{note}</p>}
+      {open && ending !== null && (
         <p role="alert" className="rounded border border-amber-300 bg-amber-50 p-3">
-          I can&apos;t hear you. The interview will end in {ending} s unless you speak or type.
+          I can&apos;t hear you. The interview will end in {ending} s unless you speak
+          {state.allow_typing && " or type"}.
         </p>
       )}
 
       <div className="flex items-center gap-4">
-        {listening && elapsed !== null && (
+        {open && started && (
           <button onClick={doneSpeaking} className="rounded bg-zinc-900 px-4 py-2 text-white">
             Done speaking
           </button>
@@ -376,7 +529,7 @@ export function Voice(props: Props) {
             Send again
           </button>
         )}
-        {state.input === "text" && !micError && (
+        {state.allow_typing && state.input === "text" && !micError && (
           <button
             onClick={() => {
               clearAnswer();
@@ -388,8 +541,8 @@ export function Voice(props: Props) {
             {typing ? "Speak instead" : "Type instead"}
           </button>
         )}
-        {offerSkip && state.input === "text" && (
-          <button onClick={props.onSkipUnclear} className="text-sm underline">
+        {state.allow_typing && offerSkip && state.input === "text" && (
+          <button onClick={() => void props.onSkipUnclear()} className="text-sm underline">
             Skip this question
           </button>
         )}

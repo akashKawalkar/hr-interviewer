@@ -2,7 +2,7 @@
 
 Runs the HR round for freshers and candidates with 0–6 years of experience. HR uploads a resume
 and sends the candidate a link. The candidate fills in a short form and talks with an AI
-interviewer (typing also works). HR then gets a scorecard, flags with evidence and a salary band check, and makes
+interviewer (HR can allow typing for someone who cannot use a microphone). HR then gets a scorecard, flags with evidence and a salary band check, and makes
 the final decision.
 
 - **Screens:** Next.js and Tailwind (`frontend/`)
@@ -34,6 +34,9 @@ You need Python 3.12, Node.js 20.9 or newer and a free [Supabase](https://supaba
    .venv\Scripts\python get_models.py
    .venv\Scripts\python -m uvicorn app.main:app --port 8000
    ```
+
+   On its first start the server also prepares the audio of the fixed questions, which takes a
+   few minutes; it logs `voice ready` when done.
 
    `get_models.py` downloads the voice models (about 130 MB) once. On macOS or Linux, use `.venv/bin/python` in place of `.venv\Scripts\python`.
 4. **Screens**, in a second terminal:
@@ -75,7 +78,8 @@ name comes from the exact sentence; `app.voice.tts.line_file` gives it.
 
 - Voice needs a quiet room: other voices nearby cannot be told apart from the candidate's.
 - Chrome and Edge only.
-- The voice is generated on your computer, so a slow one pauses before each question.
+- The voice is generated on your computer. Fixed questions are prepared in advance; a slow
+  computer still pauses before follow-ups.
 - Kokoro's text processing uses `phonemizer` and `espeak-ng`, which are GPL-3. Check this before
   shipping the product to others.
 - The ATS export is **mocked**: it downloads a JSON file and sends nothing.
