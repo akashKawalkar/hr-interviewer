@@ -51,16 +51,38 @@ export default function TemplatesPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [job, setJob] = useState(""); // empty: the one that comes with the app
+  const [jobs, setJobs] = useState<string[]>([]);
+  const jobUrl = job ? `${url}?job=${encodeURIComponent(job)}` : url;
 
   useEffect(() => {
     Promise.resolve()
-      .then(() => api<Data>(url, { headers: hrHeaders() }))
+      .then(() => api<{ jobs: { name: string }[] }>("/api/hr/jobs", { headers: hrHeaders() }))
+      .then((loaded) => setJobs(loaded.jobs.map((j) => j.name)))
+      .catch(() => setJobs([])); // the built-in job's templates still work
+  }, []);
+
+  useEffect(() => {
+    let wanted = true; // a slow reply for another job is ignored
+    Promise.resolve()
+      .then(() => api<Data>(jobUrl, { headers: hrHeaders() }))
       .then((loaded) => {
+        if (!wanted) return;
         setData(loaded);
         setOpen(loaded.default);
       })
-      .catch((e) => setError(errorText(e)));
-  }, []);
+      .catch((e) => wanted && setError(errorText(e)));
+    return () => {
+      wanted = false;
+    };
+  }, [jobUrl]);
+
+  function choose(name: string) {
+    setData(null);
+    setError("");
+    setSaved(false);
+    setJob(name);
+  }
 
   function change(next: (old: Data) => Data) {
     setSaved(false);
@@ -94,7 +116,7 @@ export default function TemplatesPage() {
     setError("");
     setBusy(true);
     try {
-      await api(url, {
+      await api(jobUrl, {
         method: "PUT",
         headers: { ...hrHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -118,6 +140,19 @@ export default function TemplatesPage() {
         ← All candidates
       </Link>
       <h1 className="mt-4 text-2xl font-semibold">Interview templates</h1>
+      {jobs.length > 1 && (
+        <label className="mt-4 block">
+          Job
+          <select value={job} onChange={(e) => choose(e.target.value)} className="field">
+            {jobs.map((name, index) => (
+              <option key={name} value={index === 0 ? "" : name}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <span className="text-sm text-muted">Save before choosing another job.</span>
+        </label>
+      )}
       {data && (
         <p className="mt-1 text-muted">
           {data.role}. Changes apply to interviews started after you save.

@@ -22,6 +22,8 @@ def main() -> int:
     path = None
     try:
         expect(len(db.list_bands()) >= 4, "salary bands are seeded")
+        db.list_jobs()
+        print("OK  jobs table exists")
 
         candidate = db.create_candidate("Test Candidate", "test@example.com", "AI Engineer")
         candidate_id = candidate["id"]

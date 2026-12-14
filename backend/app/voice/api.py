@@ -102,6 +102,7 @@ class Heard(stt.Transcript):
 def transcribe(
     recording: Wav,
     interview: Open,
+    found: Found,
     db: Db,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> Heard:
@@ -111,7 +112,7 @@ def transcribe(
     with ThreadPoolExecutor(max_workers=1) as pool:
         upload = pool.submit(db.upload_recording, interview["id"], recording)
         try:
-            hint = vocabulary.hint(interview["stated"].get("vocabulary", []))
+            hint = vocabulary.hint(interview["stated"].get("vocabulary", []), found[1]["role"])
             heard = stt.transcribe(settings.value("GROQ_API_KEY"), recording, hint=hint)
         except stt.TranscriptionError as error:
             logging.getLogger("uvicorn.error").warning("Transcription failed: %s", error)

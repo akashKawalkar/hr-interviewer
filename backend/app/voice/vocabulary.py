@@ -46,9 +46,9 @@ def _clean(terms: list[str]) -> list[str]:
     return kept
 
 
-def _listed(llm: LLM, text: str) -> list[str]:
+def _listed(llm: LLM, text: str, role: str = "") -> list[str]:
     company = get_content().company
-    about = f"Role: {company.role}. Company: {company.name}. {company.about}"
+    about = f"Role: {role or company.role}. Company: {company.name}. {company.about}"
     reply = llm.generate(
         PROMPT,
         [Message(role="user", text=f"{about}\n\n<text>\n{text}\n</text>")],
@@ -57,10 +57,12 @@ def _listed(llm: LLM, text: str) -> list[str]:
     return _clean(reply.parse(Terms).terms)
 
 
-def prepare(db: Database, llm: LLM, interview_id: str, resume: str) -> None:
+def prepare(
+    db: Database, llm: LLM, interview_id: str, resume: str, role: str = "", work: str = ""
+) -> None:
     """Runs in the background after the upload. Without the list, speech is still transcribed."""
     try:
-        terms = _listed(llm, resume)
+        terms = _listed(llm, f"{work}\n{resume}" if work else resume, role)
         stated = db.get_interview(interview_id)["stated"]
         db.update_interview(interview_id, {"stated": stated | {"vocabulary": terms}})
     except Exception as error:
@@ -71,7 +73,8 @@ def _company_text() -> str:
     content = get_content()
     questions = [q.text for track in content.questions.values() for q in track]
     company = content.company
-    return "\n".join([company.about, *company.values, *content.faq, *questions])
+    facts = [*content.faq, *company.role_facts]
+    return "\n".join([company.about, *company.values, *facts, *questions])
 
 
 def _company_file():
@@ -104,18 +107,20 @@ def core_terms() -> tuple[str, ...]:
     return tuple(yaml.safe_load((CONTENT_DIR / "terms.yaml").read_text(encoding="utf-8"))["terms"])
 
 
-def every_term(resume_terms: list[str]) -> list[str]:
+def every_term(resume_terms: list[str], role: str = "") -> list[str]:
     """All the words known for one interview, the most likely first."""
     terms: dict[str, str] = {}
-    for term in [*core_terms(), *resume_terms, *company_terms()]:
+    # The core terms are about AI, so they are only for the job that comes with the app.
+    core = core_terms() if role in ("", get_content().company.role) else ()
+    for term in [*core, *resume_terms, *company_terms()]:
         terms.setdefault(term.lower(), term)
     return list(terms.values())
 
 
-def hint(resume_terms: list[str]) -> str:
+def hint(resume_terms: list[str], role: str = "") -> str:
     """As many of them as Whisper can read."""
     chosen: list[str] = []
-    for term in every_term(resume_terms):
+    for term in every_term(resume_terms, role):
         if len(", ".join([*chosen, term])) > MAX_CHARS:
             break
         chosen.append(term)

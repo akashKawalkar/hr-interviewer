@@ -23,7 +23,7 @@ fresher:
   - id: f_motivation
     answer_time: 30 to 60 seconds
     stage: assess
-    text: What draws you to AI engineering, and to this role in particular?
+    text: What draws you to this kind of work, and to this role in particular?
     assesses: [interest]
   - id: f_project
     answer_time: 1 to 2 minutes

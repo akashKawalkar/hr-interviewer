@@ -86,6 +86,14 @@ create table if not exists template_settings (
   data  jsonb not null default '{}'::jsonb
 );
 
+-- Jobs HR added. The one that comes with the app is described in company.yaml. A job's salary
+-- bands and templates are filed under its name.
+create table if not exists jobs (
+  name        text primary key,
+  about       text not null default '',
+  created_at  timestamptz not null default now()
+);
+
 create table if not exists flags (
   id             bigint generated always as identity primary key,
   interview_id   uuid not null references interviews (id) on delete cascade,
@@ -186,9 +194,10 @@ alter table salary_bands enable row level security;
 alter table scorecards   enable row level security;
 alter table flags        enable row level security;
 alter table template_settings enable row level security;
+alter table jobs         enable row level security;
 
 grant usage on schema public to service_role;
-grant all on candidates, interviews, messages, salary_bands, scorecards, flags, template_settings
+grant all on candidates, interviews, messages, salary_bands, scorecards, flags, template_settings, jobs
   to service_role;
 grant usage, select on all sequences in schema public to service_role;
 revoke execute on function add_candidate_message(uuid, text, text, text, jsonb) from public, anon, authenticated;

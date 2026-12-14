@@ -9,6 +9,7 @@ type Candidate = {
   id: string;
   name: string;
   email: string;
+  role: string;
   status: string;
   form_submitted: boolean;
   token: string;
@@ -55,6 +56,22 @@ export default function HrPage() {
   const [addError, setAddError] = useState("");
   const [templates, setTemplates] = useState<{ id: string; name: string }[]>([]);
   const [defaultTemplate, setDefaultTemplate] = useState("");
+  const [jobs, setJobs] = useState<{ name: string }[]>([]);
+  const [job, setJob] = useState(""); // empty: the one that comes with the app
+
+  /** The chosen job's templates. Without the list, the default template is used. */
+  function loadTemplates(name: string) {
+    setTemplates([]);
+    api<{ default: string; templates: { id: string; name: string }[] }>(
+      `/api/hr/templates?job=${encodeURIComponent(name)}`,
+      { headers: { "X-HR-Passcode": passcode } },
+    )
+      .then((loaded) => {
+        setTemplates(loaded.templates);
+        setDefaultTemplate(loaded.default);
+      })
+      .catch(() => setTemplates([]));
+  }
 
   function show(code: string, rows: Candidate[]) {
     sessionStorage.setItem(STORED, code);
@@ -95,6 +112,7 @@ export default function HrPage() {
         body: new FormData(form),
       });
       form.reset();
+      setJob("");
       popup.current?.close();
       // The dialog is closed now, so a failure from here on is shown on the page.
       try {
@@ -209,7 +227,7 @@ export default function HrPage() {
   const passed = decided.filter((c) => c.decision === "proceed").length;
 
   const wanted = search.trim().toLowerCase();
-  const found = candidates.filter((c) => `${c.name} ${c.email}`.toLowerCase().includes(wanted));
+  const found = candidates.filter((c) => `${c.name} ${c.email} ${c.role}`.toLowerCase().includes(wanted));
   const matches = FILTERS.find(([label]) => label === filter)?.[1] ?? (() => true);
   const shown = found.filter(matches);
 
@@ -220,16 +238,12 @@ export default function HrPage() {
           onClick={() => {
             setAddError("");
             popup.current?.showModal();
-            // Without the list, the default template is used.
-            api<{ default: string; templates: { id: string; name: string }[] }>(
-              "/api/hr/templates",
-              { headers: { "X-HR-Passcode": passcode } },
-            )
-              .then((loaded) => {
-                setTemplates(loaded.templates);
-                setDefaultTemplate(loaded.default);
-              })
-              .catch(() => setTemplates([]));
+            loadTemplates(job);
+            api<{ jobs: { name: string }[] }>("/api/hr/jobs", {
+              headers: { "X-HR-Passcode": passcode },
+            })
+              .then((loaded) => setJobs(loaded.jobs))
+              .catch(() => setJobs([]));
           }}
           aria-label="Add a candidate"
           title="Add a candidate"
@@ -246,7 +260,10 @@ export default function HrPage() {
               : "no decisions yet"}
           </p>
         </div>
-        <Link href="/hr/templates" className="btn-plain ml-auto text-sm">
+        <Link href="/hr/jobs" className="btn-plain ml-auto text-sm">
+          Jobs
+        </Link>
+        <Link href="/hr/templates" className="btn-plain text-sm">
           Templates
         </Link>
         <Link href="/hr/salary" className="btn-plain text-sm">
@@ -285,6 +302,27 @@ export default function HrPage() {
             Resume (PDF, up to 5 MB)
             <input name="resume" type="file" accept="application/pdf" required className="field" />
           </label>
+          {jobs.length > 1 && (
+            <label className="block">
+              Job
+              <select
+                name="job"
+                value={job}
+                onChange={(e) => {
+                  setJob(e.target.value);
+                  loadTemplates(e.target.value);
+                }}
+                className="field"
+              >
+                {jobs.map((j, index) => (
+                  // The first is the one that comes with the app, sent as empty.
+                  <option key={j.name} value={index === 0 ? "" : j.name}>
+                    {j.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {templates.length > 0 && (
             <label className="block">
               Interview template
@@ -317,7 +355,7 @@ export default function HrPage() {
       <input
         type="search"
         aria-label="Search candidates"
-        placeholder="Search by name or email"
+        placeholder="Search by name, email or job"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         className="field mt-8"
@@ -348,6 +386,7 @@ export default function HrPage() {
               <Link href={`/hr/candidates/${c.id}`} className="font-medium underline">
                 {c.name}
               </Link>
+              <p className="text-sm">{c.role}</p>
               <p className="text-sm text-muted">
                 {c.email} ·{" "}
                 {c.status === "abandoned" ? "ended early" : c.status.replace("_", " ")}

@@ -12,6 +12,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from app import jobs
 from app.content import CONTENT_DIR, STAGES, Question, Track, get_content
 from app.db import Database, DatabaseError
 from app.guardrails import has_prohibited_topic
@@ -110,12 +111,14 @@ class Wording(BaseModel):
     questions: list[str]
 
 
-def _word_themes(llm: LLM, themed: list[Question], resume: str) -> None:
+def _word_themes(llm: LLM, themed: list[Question], resume: str, role: str, work: str) -> None:
     """Gives each theme its question. A plain one is used if the AI fails or oversteps."""
     company = get_content().company
+    about = f"\nAbout the job: {work}" if work else ""
     themes = "\n".join(f"{n}. {q.theme}" for n, q in enumerate(themed, 1))
-    system = f"""You write questions for a spoken HR interview for the {company.role} role at \
-{company.name}. Write one question for each theme, in the same order:
+    system = f"""You write questions for a spoken HR interview for the {role} role at \
+{company.name}.{about}
+Write one question for each theme, in the same order:
 {themes}
 
 - Plain English, one question, at most 20 words. It is spoken aloud.
@@ -150,7 +153,8 @@ def build(db: Database, llm: LLM, candidate: dict, track: Track, wanted: str) ->
     questions = resolve(template, track) or resolve(known[_file()["default"]], track)
     themed = [q for q in questions if q.theme]
     if themed:
-        _word_themes(llm, themed, candidate.get("resume_text") or "")
+        role = candidate["role"]
+        _word_themes(llm, themed, candidate.get("resume_text") or "", role, jobs.work(db, role))
     return questions
 
 

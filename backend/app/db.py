@@ -41,7 +41,7 @@ class Database:
         rows = self._select(table, **filters, limit="1")
         return rows[0] if rows else None
 
-    def _insert(self, table: str, row: dict, upsert: bool = False) -> dict:
+    def _insert(self, table: str, row: dict | list, upsert: bool = False) -> dict:
         prefer = "return=representation"
         if upsert:
             prefer += ",resolution=merge-duplicates"
@@ -222,7 +222,17 @@ class Database:
     def set_template_settings(self, role: str, data: dict) -> None:
         self._insert("template_settings", {"role": role, "data": data}, upsert=True)
 
+    # Jobs HR added
+    def list_jobs(self) -> list[dict]:
+        return self._select("jobs", order="created_at")
+
+    def save_job(self, name: str, about: str) -> None:
+        self._insert("jobs", {"name": name, "about": about}, upsert=True)
+
     # Salary bands, scorecards, flags
+    def set_bands(self, role: str, rows: list[dict]) -> None:
+        self._insert("salary_bands", rows, upsert=True)
+
     def get_band(self, role: str, level: str) -> dict | None:
         return self._one("salary_bands", role=f"eq.{role}", level=f"eq.{level}")
 

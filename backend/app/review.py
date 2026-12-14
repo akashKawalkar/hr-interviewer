@@ -129,8 +129,8 @@ def problem(changes: list[Change], spoken: list[dict]) -> str:
     return ""
 
 
-def _judge(llm: LLM, stated: dict, requests: list[dict]) -> dict[int, Verdict]:
-    terms = ", ".join(vocabulary.every_term(stated.get("vocabulary", []))[:200])
+def _judge(llm: LLM, stated: dict, requests: list[dict], role: str) -> dict[int, Verdict]:
+    terms = ", ".join(vocabulary.every_term(stated.get("vocabulary", []), role)[:200])
     system = f"""A candidate's spoken interview answers were typed by speech-to-text. The \
 candidate now asks to change some words. For each request, decide whether it corrects a \
 mishearing.
@@ -185,7 +185,8 @@ def _check(db: Database, llm: LLM, interview: dict, changes: list[Change]) -> No
     if not requests:
         return
     try:
-        verdicts = _judge(llm, interview["stated"], requests)
+        role = db.get_candidate(interview["candidate_id"])["role"]
+        verdicts = _judge(llm, interview["stated"], requests, role)
     except Exception as error:
         logging.getLogger("uvicorn.error").warning("Corrections not checked: %s", error)
         verdicts = {}

@@ -20,6 +20,7 @@ class Company(BaseModel):
     role: str
     about: str
     values: list[str]
+    role_facts: list[str] = []  # about the role above only
 
 
 class Check(BaseModel):

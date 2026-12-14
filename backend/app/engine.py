@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app import salary, templates
+from app import jobs, salary, templates
 from app.content import Question, get_content
 from app.db import Database, DatabaseError
 from app.guardrails import has_prohibited_topic
@@ -214,11 +214,17 @@ def _missing_points(question: Question) -> str:
 
 
 def _system_prompt(
-    candidate: dict, current: Question, upcoming: Question | None, allowed: list[Move]
+    candidate: dict,
+    current: Question,
+    upcoming: Question | None,
+    allowed: list[Move],
+    known: list[str] | None = None,  # the facts for this candidate's job
 ) -> str:
     content = get_content()
     company = content.company
-    facts = "\n".join(f"{number}. {fact}" for number, fact in enumerate(content.faq, 1))
+    role = candidate.get("role") or company.role
+    known = content.faq if known is None else known
+    facts = "\n".join(f"{number}. {fact}" for number, fact in enumerate(known, 1))
     moves = {
         "follow_up": '"follow_up": ask one short follow-up about the answer just given. Use it when '
         "the answer is vague, evasive or missing the situation, their own action or the result."
@@ -244,7 +250,7 @@ def _system_prompt(
             'the HR team will be in touch. Leave "question" empty.'
         )
     return f"""You are a warm, natural HR interviewer at {company.name}, a company in \
-{company.location}. {company.about} Values: {", ".join(company.values)}. Role: {company.role}.
+{company.location}. {company.about} Values: {", ".join(company.values)}. Role: {role}.
 
 Rules:
 - Ask one question at a time, in plain English, in at most 12 words. It is spoken aloud.
@@ -438,9 +444,11 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
         _check_salary(db, interview, candidate, stated, last["id"])
 
     turn = None
+    facts: list[str] = []
     # The salary reply is scripted, so nothing is ever negotiated. Silence needs no AI.
     if current.stage != "salary" and not skipped:
-        system = _system_prompt(candidate, current, upcoming, allowed)
+        facts = jobs.facts(db, candidate["role"])
+        system = _system_prompt(candidate, current, upcoming, allowed, facts)
         # Two single tries: the candidate is waiting. The second is another provider if there is
         # one, otherwise the main model again, as the backup model can be slow.
         for model in getattr(llm, "live", (llm, llm)):
@@ -481,7 +489,7 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
             for q in stated.get("candidate_questions", [])
         ):
             _flag(db, interview, "conduct", f'Repeated personal remarks: "{said[:300]}"', last["id"])
-        reply = _reply_to_question(turn, stated, current, last, candidate["name"])
+        reply = _reply_to_question(turn, stated, current, last, candidate["name"], facts)
     if reply and len(asides) < MAX_ASIDES:
         if current.stage == "close":
             _stay(db, interview, stated, current, last, f"{reply}\n\n{ANYTHING_ELSE}")
@@ -528,13 +536,12 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
 
 
 def _reply_to_question(
-    turn: Turn, stated: dict, current: Question, last: dict, candidate_name: str
+    turn: Turn, stated: dict, current: Question, last: dict, candidate_name: str, faq: list[str]
 ) -> str:
     """Notes the candidate's question for HR and returns what to say back."""
     noted = [q for q in stated.get("candidate_questions", []) if q["message_id"] != last["id"]]
     earlier = sum(q["topic"] == turn.asked for q in noted)
 
-    faq = get_content().faq
     needs_reply = False
     if turn.asked in ("company", "other"):
         chosen = [faq[n - 1] for n in dict.fromkeys(turn.facts) if 0 < n <= len(faq)]

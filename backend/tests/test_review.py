@@ -65,7 +65,7 @@ def test_the_quick_template_is_the_default(chat):
     chat.db.templates = {}
     chat.start()
     chosen = [q["id"] for q in chat.db.interview["stated"]["questions"]]
-    assert chosen[0] == "e_motivation" and len(chosen) == 7
+    assert chosen[:2] == ["e_intro", "e_availability"] and len(chosen) == 9
 
 
 def test_a_theme_gets_a_plain_question_if_the_ai_is_down(chat):

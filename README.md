@@ -54,7 +54,8 @@ its scripts on other addresses.
 ## Using it
 
 1. Go to <http://localhost:3000/hr> and enter your passcode.
-2. Add a candidate with a resume PDF (with selectable text, up to 5 MB) and copy the interview link.
+2. To interview for another role, add it on the **Jobs** page first.
+   Then add a candidate with a resume PDF (with selectable text, up to 5 MB) and copy the interview link.
 3. Open the link, give consent, fill in the form and answer the questions. Use Chrome or Edge on
    a computer, with a microphone. A refresh is fine, but closing the tab ends the interview.
 4. Back on the HR page, open the candidate. Review any flags, record the decision and export it.
@@ -74,6 +75,15 @@ scorecard.
 
 Edit the questions, competencies, company profile, candidate FAQ (`faq.yaml`) and consent text in
 `backend/app/content/`. The FAQ holds example facts for a made-up company.
+
+### Jobs
+
+The app comes with one job, **AI Engineer** (`company.yaml`). On the **Jobs** page HR adds others,
+such as Full Stack Engineer, with a few lines on the work and a salary band for each level. Each
+job has its own templates, and the interview, scoring and band check follow the candidate's job.
+The questions and scoring criteria are shared and were written with engineering roles in mind: for
+a different kind of role, make a template with your own questions. A job cannot yet be renamed or
+deleted. If you set the database up before jobs, run `schema.sql` again.
 
 On the candidate page, quotes jump to the answer in the transcript beside them, and HR can play
 each recording.
@@ -142,8 +152,8 @@ name comes from the exact sentence; `app.voice.tts.line_file` gives it.
 
 ## Next steps
 
-- **Role templates:** the demo is set up for one role. A template for each role would hold its
-  questions, competencies and salary bands, so HR could add a role without editing files.
+- **Role-specific scoring:** every job is scored on the same competencies. Each could have its own
+  question bank and criteria.
 
 ## Deployment
 

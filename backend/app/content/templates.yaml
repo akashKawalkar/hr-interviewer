@@ -5,8 +5,8 @@ default: quick
 templates:
   - id: quick
     name: Quick (about 10 minutes)
-    fresher: [f_motivation, f_project, f_teamwork, f_pressure, f_feedback, f_salary, f_close]
-    experienced: [e_motivation, e_project, e_teamwork, e_setback, e_feedback, e_salary, e_close]
+    fresher: [f_intro, f_availability, f_motivation, f_project, f_teamwork, f_pressure, f_feedback, f_salary, f_close]
+    experienced: [e_intro, e_availability, e_motivation, e_project, e_teamwork, e_setback, e_feedback, e_salary, e_close]
 
   - id: full
     name: Full (about 20 minutes)

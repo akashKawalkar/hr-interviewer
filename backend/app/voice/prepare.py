@@ -3,11 +3,37 @@
 import logging
 import time
 
-from app import engine, templates
+from app import engine, jobs, templates
 from app.content import get_content
+from app.db import get_db
 from app.llm import get_llm
 from app.voice import tts, turn, vocabulary
 from app.voice.api import LINES
+
+
+def introductions(role: str) -> list[str]:
+    """The greeting's middle part, for each length of interview that comes with the app."""
+    return list(
+        {
+            engine.introduction(role, engine.minutes_for(templates.resolve(t, track)))
+            for t in templates.builtin()
+            for track in templates.TRACKS
+        }
+    )
+
+
+def _speak(texts: list[str]) -> None:
+    for text in texts:
+        for part in tts.parts(text):
+            tts.speak(part, keep=True)
+
+
+def job(role: str, facts: list[str]) -> None:
+    """Runs in the background when HR saves a job, so that its first candidate does not wait."""
+    try:
+        _speak([*introductions(role), *facts])
+    except Exception as error:  # they are then spoken when first needed
+        logging.getLogger("uvicorn.error").warning("Voice not prepared for %s: %s", role, error)
 
 
 def fixed_texts() -> list[str]:
@@ -16,13 +42,7 @@ def fixed_texts() -> list[str]:
     questions = [q.text for track in content.questions.values() for q in track]
     return [
         *LINES.values(),
-        *{
-            engine.introduction(
-                content.company.role, engine.minutes_for(templates.resolve(t, track))
-            )
-            for t in templates.builtin()
-            for track in templates.TRACKS
-        },
+        *introductions(content.company.role),
         *questions,
         engine.SALARY_BOXES,
         engine.SCRIPTED_FOLLOW_UP,
@@ -38,6 +58,7 @@ def fixed_texts() -> list[str]:
         engine.SILENT_GOODBYE,
         *engine.FIXED_REPLIES.values(),
         *content.faq,
+        *content.company.role_facts,
     ]
 
 
@@ -48,9 +69,7 @@ def prepare() -> None:
     try:
         turn._session()  # loaded now rather than during the first answer
         tts.load()
-        for text in fixed_texts():
-            for part in tts.parts(text):
-                tts.speak(part, keep=True)
+        _speak(fixed_texts())
     except Exception as error:  # the interview still works, only more slowly
         log.warning("Voice not prepared: %s", error)
         return
@@ -59,3 +78,9 @@ def prepare() -> None:
         vocabulary.prepare_company(get_llm())
     except Exception as error:
         log.warning("No company word list: %s", error)
+    try:
+        db = get_db()
+        for added in jobs.added(db):
+            job(added.name, jobs.facts(db, added.name)[len(get_content().faq) :])
+    except Exception as error:
+        log.warning("Voice not prepared for the added jobs: %s", error)

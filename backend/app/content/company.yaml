@@ -3,3 +3,8 @@ location: Bengaluru
 role: AI Engineer
 about: A product company building AI features for business customers.
 values: [teamwork, ownership, learning, openness]
+# The role above comes with the app; HR adds other jobs on the Jobs page. These two lines are
+# read out to its candidates only, like the ones in faq.yaml.
+role_facts:
+  - "The AI engineering team is small, about eight people, and reports to the head of engineering."
+  - "Day to day, you would build and test AI agents in Python, mostly with large language models."

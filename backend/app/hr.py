@@ -18,13 +18,13 @@ from fastapi import (
 )
 from pydantic import BaseModel
 
-from app import ats, decisions, hr_notes, photo, scorecard, templates
+from app import ats, decisions, hr_notes, jobs, photo, scorecard, templates
 from app.config import Settings, get_settings
 from app.content import get_content
 from app.db import Database, DatabaseError, get_db
 from app.llm import LLM, LLMError, get_llm
 from app.resume import MAX_BYTES, ResumeError, read_resume
-from app.voice import audio, delivery, vocabulary
+from app.voice import audio, delivery, prepare, vocabulary
 
 
 RUN_SCHEMA = "Run schema.sql again in the Supabase SQL editor, then reload this page."
@@ -48,6 +48,7 @@ class CandidateRow(BaseModel):
     id: str
     name: str
     email: str
+    role: str
     status: str
     form_submitted: bool
     token: str
@@ -81,6 +82,7 @@ def list_candidates(db: Annotated[Database, Depends(get_db)]) -> list[CandidateR
                 id=candidate["id"],
                 name=candidate["name"],
                 email=candidate["email"],
+                role=candidate["role"],
                 status=interview["status"],
                 form_submitted=candidate["form_submitted_at"] is not None,
                 token=interview["token"],
@@ -109,6 +111,7 @@ def create_candidate(
     llm: Annotated[LLM, Depends(get_llm)],
     background: BackgroundTasks,
     template: Annotated[str, Form(max_length=40)] = "",  # empty: the default one
+    job: Annotated[str, Form(max_length=60)] = "",  # empty: the one that comes with the app
 ) -> Created:
     if not name.strip():
         raise HTTPException(422, "Enter the candidate's name.")
@@ -118,7 +121,7 @@ def create_candidate(
     except ResumeError as error:
         raise HTTPException(422, str(error)) from error
 
-    role = get_content().company.role
+    role = _role(db, job)
     if template:
         saved = templates.settings_for(db, role)
         if template not in {t.id for t in [*templates.builtin(), *saved.custom]}:
@@ -136,7 +139,8 @@ def create_candidate(
             db.delete_resume(path)
         db.delete_candidate(candidate["id"])
         raise
-    background.add_task(vocabulary.prepare, db, llm, interview["id"], text)
+    work = jobs.work(db, role)
+    background.add_task(vocabulary.prepare, db, llm, interview["id"], text, role, work)
     return Created(token=interview["token"])
 
 
@@ -306,10 +310,71 @@ def read_delivery(candidate_id: UUID, db: Annotated[Database, Depends(get_db)]) 
     return delivery.report(db.list_messages(interview["id"]), pitch_of)
 
 
+def _role(db: Database, job: str) -> str:
+    """The name of the job asked for; the built-in one if none was."""
+    if not job:
+        return get_content().company.role
+    if not jobs.find(db, job):
+        raise HTTPException(422, "That job no longer exists. Reload the page.")
+    return job
+
+
+@router.get("/jobs")
+def read_jobs(db: Annotated[Database, Depends(get_db)]) -> dict:
+    bands: dict[str, dict] = {}
+    for band in db.list_bands():
+        figures = {"min_ctc": band["min_ctc"], "max_ctc": band["max_ctc"]}
+        bands.setdefault(band["role"], {})[band["level"]] = figures
+    return {
+        "levels": jobs.LEVELS,
+        "jobs": [
+            job.model_dump()
+            | {"builtin": jobs.is_builtin(job.name), "bands": bands.get(job.name, {})}
+            for job in [jobs.builtin(), *jobs.added(db)]
+        ],
+    }
+
+
+def _save_job(db: Database, job: jobs.Saved, background: BackgroundTasks) -> dict:
+    if wrong := jobs.problem(job):
+        raise HTTPException(422, wrong)
+    try:
+        db.list_jobs()  # fails here, before anything is written, on an old schema.sql
+    except DatabaseError as error:
+        raise HTTPException(503, RUN_SCHEMA) from error
+    jobs.save(db, job)
+    if not jobs.is_builtin(job.name):
+        facts = jobs.facts(db, job.name)[len(get_content().faq) :]
+        background.add_task(prepare.job, job.name, facts)
+    return {"saved": True}
+
+
+@router.post("/jobs", status_code=201)
+def add_job(
+    job: jobs.Saved, db: Annotated[Database, Depends(get_db)], background: BackgroundTasks
+) -> dict:
+    taken = [jobs.builtin(), *jobs.added(db)]
+    if any(other.name.lower() == job.name.lower() for other in taken):
+        raise HTTPException(409, "There is already a job with that name.")
+    if len(taken) >= jobs.MAX_JOBS:
+        raise HTTPException(409, f"At most {jobs.MAX_JOBS} jobs.")
+    return _save_job(db, job, background)
+
+
+@router.put("/jobs")
+def change_job(
+    job: jobs.Saved, db: Annotated[Database, Depends(get_db)], background: BackgroundTasks
+) -> dict:
+    """Changes the description and bands. The name stays, as candidates are filed under it."""
+    if not jobs.find(db, job.name):
+        raise HTTPException(404, "That job no longer exists. Reload the page.")
+    return _save_job(db, job, background)
+
+
 @router.get("/templates")
-def read_templates(db: Annotated[Database, Depends(get_db)]) -> dict:
+def read_templates(db: Annotated[Database, Depends(get_db)], job: str = "") -> dict:
     content = get_content()
-    role = content.company.role
+    role = _role(db, job)
     try:
         db.get_template_settings(role)
     except DatabaseError as error:
@@ -345,12 +410,14 @@ def read_templates(db: Annotated[Database, Depends(get_db)]) -> dict:
 
 
 @router.put("/templates")
-def save_templates(choice: templates.Settings, db: Annotated[Database, Depends(get_db)]) -> dict:
+def save_templates(
+    choice: templates.Settings, db: Annotated[Database, Depends(get_db)], job: str = ""
+) -> dict:
     """Applies to interviews that start from now on."""
     if wrong := templates.problem(choice):
         raise HTTPException(422, wrong)
     try:
-        db.set_template_settings(get_content().company.role, choice.model_dump())
+        db.set_template_settings(_role(db, job), choice.model_dump())
     except DatabaseError as error:
         raise HTTPException(503, RUN_SCHEMA) from error
     return {"saved": True}

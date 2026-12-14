@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel, ValidationError
 
-from app import engine
+from app import engine, jobs
 from app.content import Subcriterion, get_content
 from app.db import Database
 from app.guardrails import has_prohibited_topic
@@ -262,13 +262,14 @@ def _level(fresher: bool) -> str:
     return "a fresher with no full-time work" if fresher else "an experienced candidate"
 
 
-def _system_prompt(part: _Part, fresher: bool) -> str:
+def _system_prompt(part: _Part, fresher: bool, role: str, work: str) -> str:
     content = get_content()
     company = content.company
+    about = f"\nAbout the job: {work}" if work else ""
     checks = "\n".join(f"- {c.id}: {c.text}" for c in part.sub.checks if c.id in part.asked)
     rules = "\n".join(f"- {rule}" for rule in content.rules)
     return f"""You check one part of an HR interview: {part.sub.name} [{part.sub.id}].
-The role is {company.role} at {company.name}, {company.location}. {company.about}
+The role is {role} at {company.name}, {company.location}. {company.about}{about}
 The candidate is {_level(fresher)}.
 
 Answer every one of these checks with yes (passed) or no:
@@ -302,10 +303,12 @@ def _call(llm: LLM, system: str, transcript: str, tool: Tool, model, attempts: i
         raise LLMError("the AI returned data in the wrong shape") from error
 
 
-def _judge(llm: LLM, part: _Part, fresher: bool, name: str, again: bool = False) -> bool:
+def _judge(
+    llm: LLM, part: _Part, fresher: bool, name: str, role: str, work: str, again: bool = False
+) -> bool:
     """Settles what it can. False if the AI gave nothing usable."""
     wanted = part.waiting()
-    system = _system_prompt(part, fresher)
+    system = _system_prompt(part, fresher, role, work)
     if again:
         system += (
             "\n\nAn earlier answer was refused because a check was missing or its quote was not "
@@ -333,8 +336,8 @@ def _judge(llm: LLM, part: _Part, fresher: bool, name: str, again: bool = False)
     return True
 
 
-def _summarise(llm: LLM, fresher: bool, transcript: str, name: str) -> str:
-    system = f"""You summarise an HR interview for the {get_content().company.role} role. The \
+def _summarise(llm: LLM, fresher: bool, transcript: str, name: str, role: str) -> str:
+    system = f"""You summarise an HR interview for the {role} role. The \
 candidate is {_level(fresher)}.
 - Three to five factual sentences for HR on the main points of the answers. State only what the \
 candidate said. Do not guess or fill in anything they did not mention.
@@ -350,7 +353,14 @@ Call record_summary once."""
     return "" if has_prohibited_topic(written, name) else written.strip()
 
 
-def build(llm: LLM, interview: dict, candidate: dict, messages: list[dict], incomplete: bool) -> dict:
+def build(
+    llm: LLM,
+    interview: dict,
+    candidate: dict,
+    messages: list[dict],
+    incomplete: bool,
+    work: str = "",
+) -> dict:
     """Returns the scorecard. Raises LLMError if the AI gives nothing usable."""
     content = get_content()
     fresher = float(candidate["experience_years"]) == 0
@@ -365,15 +375,16 @@ def build(llm: LLM, interview: dict, candidate: dict, messages: list[dict], inco
         raise LLMError("there are no answers to score")
 
     name = candidate["name"]
+    role = candidate.get("role") or content.company.role
     parts = _parts(interview, fresher, kept)
     pending = [part for part in parts.values() if part.waiting()]
     with ThreadPoolExecutor(max_workers=CALLS_AT_ONCE) as pool:
-        reached = list(pool.map(lambda part: _judge(llm, part, fresher, name), pending))
+        reached = list(pool.map(lambda part: _judge(llm, part, fresher, name, role, work), pending))
     if pending and not any(reached):
         raise LLMError("the AI did not answer")
     for part in pending:  # one more try, one at a time, for whatever is still open
         if part.waiting():
-            answered = _judge(llm, part, fresher, name, again=True)
+            answered = _judge(llm, part, fresher, name, role, work, again=True)
             if not answered and not part.found:
                 part.status = "error"
 
@@ -397,7 +408,7 @@ def build(llm: LLM, interview: dict, candidate: dict, messages: list[dict], inco
     return {
         "scores": rows,
         "average": None if average is None else round(average, 1),
-        "summary": _summarise(llm, fresher, _transcript(kept), name),
+        "summary": _summarise(llm, fresher, _transcript(kept), name, role),
         "impressions": impressions(interview["stated"].get("observations", [])),
         "incomplete": incomplete,
         "recommendation": recommendation,
@@ -408,7 +419,9 @@ def build(llm: LLM, interview: dict, candidate: dict, messages: list[dict], inco
 
 
 def create(db: Database, llm: LLM, interview: dict, candidate: dict, messages: list[dict]) -> dict:
-    card = build(llm, interview, candidate, messages, interview["status"] != "completed")
+    incomplete = interview["status"] != "completed"
+    work = jobs.work(db, candidate["role"])
+    card = build(llm, interview, candidate, messages, incomplete, work)
     db.save_scorecard(interview["id"], card, card["recommendation"])
     return card
 
