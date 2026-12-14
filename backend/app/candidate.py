@@ -10,6 +10,7 @@ from app import engine, photo, scorecard
 from app.content import Consent, get_consent, get_content
 from app.db import Database, get_db
 from app.llm import LLM, get_llm
+from app.voice import vocabulary
 
 router = APIRouter(prefix="/api/interview/{token}")
 
@@ -161,7 +162,9 @@ class CandidateForm(BaseModel):
 
 
 @router.post("/form")
-def submit_form(form: CandidateForm, found: Found, db: Db) -> State:
+def submit_form(
+    form: CandidateForm, found: Found, db: Db, llm: Ai, background: BackgroundTasks
+) -> State:
     interview, candidate = found
     step = state_of(interview, candidate).step
     if step == "consent":
@@ -173,6 +176,8 @@ def submit_form(form: CandidateForm, found: Found, db: Db) -> State:
         "form_submitted_at": datetime.now(UTC).isoformat(),
     }
     candidate = db.update_candidate(candidate["id"], changes)
+    resume = candidate.get("resume_text") or ""
+    background.add_task(vocabulary.prepare, db, llm, interview["id"], resume)
     return state_of(interview, candidate)
 
 

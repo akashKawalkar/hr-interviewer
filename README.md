@@ -70,6 +70,10 @@ its scripts on other addresses.
 Edit the questions, competencies, company profile, candidate FAQ (`faq.yaml`) and consent text in
 `backend/app/content/`. The FAQ holds example facts for a made-up company.
 
+On the candidate page, quotes jump to the answer in the transcript beside them, and HR can play
+each recording. Before the interview the AI lists technical words from the resume, which help
+speech-to-text spell them.
+
 HR can turn the photo check on or off for each candidate (on by default). One webcam photo is
 checked for who is in view, dress and setting. It is a note for HR, never part of the score.
 

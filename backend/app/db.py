@@ -120,6 +120,9 @@ class Database:
     def download_photo(self, interview_id: str) -> bytes:
         return self._send("GET", f"/storage/v1/object/{PHOTO_BUCKET}/{interview_id}.jpg").content
 
+    def download_recording(self, path: str) -> bytes:
+        return self._send("GET", f"/storage/v1/object/{RECORDING_BUCKET}/{path}").content
+
     # Interviews and messages
     def create_interview(self, candidate_id: str) -> dict:
         """The token is the candidate's private link, so it must be unguessable."""

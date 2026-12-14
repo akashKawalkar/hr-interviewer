@@ -20,6 +20,11 @@ def _verify_answers(candidate: dict, messages: list[dict]) -> list[dict]:
     ]
 
 
+def recordings(message: dict) -> list[str]:
+    """Where the audio of one answer is kept."""
+    return ((message.get("metrics") or {}).get("voice") or {}).get("recordings") or []
+
+
 def build(candidate: dict, interview: dict, messages: list[dict], flags: list, card: dict | None) -> dict:
     stated = interview["stated"]
     form = (
@@ -85,6 +90,7 @@ def build(candidate: dict, interview: dict, messages: list[dict], flags: list, c
                 "first_key_ms": (m.get("metrics") or {}).get("first_key_ms"),
                 "think_seconds": (m.get("metrics") or {}).get("think_seconds"),
                 "spoken": "voice" in (m.get("metrics") or {}),
+                "has_audio": bool(recordings(m)),
             }
             for m in messages
         ],

@@ -118,7 +118,7 @@ def test_speech_is_only_for_this_tab_and_only_the_interviewers_messages(chat, mo
 
 
 def test_transcribe_keeps_going_without_the_recording(chat, monkeypatch):
-    monkeypatch.setattr(stt, "transcribe", lambda key, wav: stt.Transcript(text="Hi there", unclear=False))
+    monkeypatch.setattr(stt, "transcribe", lambda key, wav, hint="": stt.Transcript(text="Hi there", unclear=False))
     chat.start()
     url = f"{URL}/voice/transcribe"
     heard = chat.client.post(url, content=WAV, headers=SEND).json()

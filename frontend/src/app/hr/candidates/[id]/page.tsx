@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { use, useCallback, useEffect, useState } from "react";
+import { createContext, use, useCallback, useContext, useEffect, useState } from "react";
 
 import { api, errorText } from "@/lib/api";
 import { hrHeaders, rupees } from "@/lib/hr";
 
 import { Photo, type PhotoResult } from "./photo";
 import { ReviewForm } from "./review";
+import { type Selected, Transcript, type TranscriptMessage } from "./transcript";
 
 type Score = {
   id: string;
@@ -73,21 +74,12 @@ type Notes = {
     decided_by: string | null;
     decision_note: string | null;
   }[];
-  messages: {
-    id: number;
-    sender: "agent" | "candidate";
-    content: string;
-    response_ms: number | null;
-    first_key_ms: number | null;
-    think_seconds: number | null;
-    spoken: boolean;
-  }[];
+  messages: TranscriptMessage[];
 };
 
 const card = "mt-6 rounded border border-zinc-200 p-4";
 const muted = "text-sm text-zinc-500";
 
-const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
 const words = (text: string) => text.replaceAll("_", " ");
 
 // A salary flag asks about the figure; an evasive flag asks whether it is a real concern.
@@ -109,12 +101,27 @@ function flagChoices(type: string) {
   ];
 }
 
-/** A quote that jumps to the answer it came from. */
+const Show = createContext<(id: number, quote: string) => void>(() => {});
+
+/** A quote that shows, in the transcript, the answer it came from. */
 function Quote({ text, message }: { text: string; message: number | null }) {
+  const show = useContext(Show);
   return (
-    <a href={`#m${message}`} className="italic underline decoration-zinc-300">
+    <button
+      onClick={() => message !== null && show(message, text)}
+      className="text-left italic underline decoration-zinc-300"
+    >
       “{text}”
-    </a>
+    </button>
+  );
+}
+
+function Jump({ message }: { message: number }) {
+  const show = useContext(Show);
+  return (
+    <button onClick={() => show(message, "")} className="text-sm underline">
+      See the answer
+    </button>
   );
 }
 
@@ -124,6 +131,11 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
   const [notes, setNotes] = useState<Notes | null>(null);
   const [error, setError] = useState("");
   const [scoring, setScoring] = useState(false);
+  const [selected, setSelected] = useState<Selected>(null);
+  const show = useCallback(
+    (message: number, quote: string) => setSelected({ id: message, quote, at: Date.now() }),
+    [],
+  );
 
   const load = useCallback(
     () =>
@@ -211,7 +223,7 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
   const openFlags = notes.flags.filter((f) => f.status === "open").length;
 
   return (
-    <main className="mx-auto w-full max-w-3xl px-6 py-12">
+    <main className="mx-auto w-full max-w-6xl px-6 py-12">
       {back}
       <h1 className="mt-4 text-2xl font-semibold">{notes.name}</h1>
       <p className={muted}>
@@ -229,6 +241,9 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
       )}
       {alert}
 
+      <Show value={show}>
+        <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
+          <div>
       <section className={card}>
         <h2 className="font-semibold">AI recommendation</h2>
         {scorecard ? (
@@ -276,9 +291,7 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
             </p>
             <p>{flag.evidence}</p>
             {flag.message_id && (
-              <a href={`#m${flag.message_id}`} className="text-sm underline">
-                See the answer
-              </a>
+              <Jump message={flag.message_id} />
             )}
             {flag.status === "open" ? (
               <ReviewForm
@@ -446,26 +459,10 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
         ))}
       </section>
 
-      <section className={card}>
-        <h2 className="font-semibold">Transcript</h2>
-        <p className={muted}>Response times are shown for context and are not scored.</p>
-        {notes.messages.map((m) => (
-          <div
-            key={m.id}
-            id={`m${m.id}`}
-            className={`mt-3 rounded p-3 target:ring-2 target:ring-amber-400 ${
-              m.sender === "candidate" ? "bg-zinc-100" : ""
-            }`}
-          >
-            <p className={muted}>
-              {m.sender === "candidate" ? notes.name : "Interviewer"}
-              {m.response_ms !== null && ` · answered in ${seconds(m.response_ms)}`}
-              {m.first_key_ms !== null && `, started ${m.spoken ? "speaking" : "typing"} after ${seconds(m.first_key_ms)}`}
-            </p>
-            <p className="whitespace-pre-wrap">{m.content}</p>
           </div>
-        ))}
-      </section>
+          <Transcript url={url} name={notes.name} messages={notes.messages} selected={selected} />
+        </div>
+      </Show>
     </main>
   );
 }

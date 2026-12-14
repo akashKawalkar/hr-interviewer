@@ -47,7 +47,9 @@ def judge(reply: dict) -> Transcript:
     return Transcript(text=text, unclear=unclear)
 
 
-def transcribe(api_key: str, wav: bytes, client: httpx.Client | None = None) -> Transcript:
+def transcribe(
+    api_key: str, wav: bytes, client: httpx.Client | None = None, hint: str = ""
+) -> Transcript:
     started = time.perf_counter()
     send = client.post if client else httpx.post
     try:
@@ -60,7 +62,8 @@ def transcribe(api_key: str, wav: bytes, client: httpx.Client | None = None) -> 
                 "language": "en",
                 "temperature": "0",
                 "response_format": "verbose_json",
-            },
+            }
+            | ({"prompt": hint} if hint else {}),
             timeout=30,
         )
     except httpx.HTTPError as error:

@@ -27,6 +27,19 @@ const STORED = "hrPasscode";
 const field = "mt-1 w-full rounded border border-zinc-300 px-3 py-2";
 const button = "rounded bg-zinc-900 px-4 py-2 text-white disabled:opacity-50";
 
+const finished = (c: Candidate) => c.status === "completed" || c.status === "abandoned";
+// HR's decision, or the AI's recommendation while there is none.
+const outcome = (c: Candidate) => c.decision ?? c.recommendation;
+
+const FILTERS: [string, (c: Candidate) => boolean][] = [
+  ["All", () => true],
+  ["Needs review", (c) => c.open_flags > 0 || (finished(c) && !c.decision)],
+  ["Flagged", (c) => c.open_flags > 0],
+  ["Proceed", (c) => outcome(c) === "proceed"],
+  ["Hold", (c) => outcome(c) === "hold"],
+  ["Reject", (c) => outcome(c) === "reject"],
+];
+
 const fetchCandidates = (code: string) =>
   api<Candidate[]>("/api/hr/candidates", { headers: { "X-HR-Passcode": code } });
 
@@ -37,6 +50,8 @@ export default function HrPage() {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState("");
   const [scoring, setScoring] = useState(""); // id of the candidate being scored
+  const [filter, setFilter] = useState("All");
+  const [search, setSearch] = useState("");
 
   function show(code: string, rows: Candidate[]) {
     sessionStorage.setItem(STORED, code);
@@ -164,6 +179,11 @@ export default function HrPage() {
   const decided = candidates.filter((c) => c.decision);
   const passed = decided.filter((c) => c.decision === "proceed").length;
 
+  const wanted = search.trim().toLowerCase();
+  const found = candidates.filter((c) => `${c.name} ${c.email}`.toLowerCase().includes(wanted));
+  const matches = FILTERS.find(([label]) => label === filter)?.[1] ?? (() => true);
+  const shown = found.filter(matches);
+
   return (
     <main className="mx-auto w-full max-w-2xl px-6 py-12">
       <h1 className="text-2xl font-semibold">Candidates</h1>
@@ -203,8 +223,35 @@ export default function HrPage() {
       </form>
       {alert}
 
-      <ul className="mt-8 divide-y divide-zinc-200">
-        {candidates.map((c) => (
+      <input
+        type="search"
+        aria-label="Search candidates"
+        placeholder="Search by name or email"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        className="mt-8 w-full rounded border border-zinc-300 px-3 py-2"
+      />
+      <div className="mt-3 flex flex-wrap gap-2">
+        {FILTERS.map(([label, test]) => (
+          <button
+            key={label}
+            onClick={() => setFilter(label)}
+            aria-pressed={filter === label}
+            className={`rounded-full border px-3 py-1 text-sm ${
+              filter === label ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300"
+            }`}
+          >
+            {label} {found.filter(test).length}
+          </button>
+        ))}
+      </div>
+      <p className="mt-2 text-sm text-zinc-500">
+        Proceed, Hold and Reject show HR&apos;s decision, or the AI&apos;s recommendation if there is
+        none yet.
+      </p>
+
+      <ul className="mt-2 divide-y divide-zinc-200">
+        {shown.map((c) => (
           <li key={c.id} className="flex items-center justify-between gap-4 py-3">
             <div>
               <Link href={`/hr/candidates/${c.id}`} className="font-medium underline">
@@ -273,6 +320,9 @@ export default function HrPage() {
         ))}
       </ul>
       {candidates.length === 0 && <p className="text-zinc-500">No candidates yet.</p>}
+      {candidates.length > 0 && shown.length === 0 && (
+        <p className="mt-2 text-zinc-500">No candidates match.</p>
+      )}
     </main>
   );
 }

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from app.candidate import Db, Found, Key, state_of
 from app.config import Settings, get_settings
 from app.db import DatabaseError
-from app.voice import audio, stt, tts, turn
+from app.voice import audio, stt, tts, turn, vocabulary
 
 MAX_AUDIO_BYTES = 10_000_000  # about five minutes at 16 kHz
 
@@ -108,7 +108,8 @@ def transcribe(
     with ThreadPoolExecutor(max_workers=1) as pool:
         upload = pool.submit(db.upload_recording, interview["id"], recording)
         try:
-            heard = stt.transcribe(settings.value("GROQ_API_KEY"), recording)
+            hint = vocabulary.hint(interview["stated"].get("vocabulary", []))
+            heard = stt.transcribe(settings.value("GROQ_API_KEY"), recording, hint=hint)
         except stt.TranscriptionError as error:
             logging.getLogger("uvicorn.error").warning("Transcription failed: %s", error)
             raise HTTPException(502, "Could not turn your speech into text.") from error

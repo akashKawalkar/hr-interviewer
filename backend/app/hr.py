@@ -4,6 +4,7 @@ import secrets
 from typing import Annotated
 from uuid import UUID
 
+import numpy as np
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
@@ -13,6 +14,7 @@ from app.content import get_content
 from app.db import Database, DatabaseError, get_db
 from app.llm import LLM, LLMError, get_llm
 from app.resume import MAX_BYTES, ResumeError, read_resume
+from app.voice import audio
 
 
 def require_passcode(
@@ -232,6 +234,20 @@ def read_photo(candidate_id: UUID, db: Annotated[Database, Depends(get_db)]) -> 
     if not interview.get("environment_check"):
         raise HTTPException(404, "There is no photo for this candidate.")
     return Response(db.download_photo(interview["id"]), media_type="image/jpeg")
+
+
+@router.get("/candidates/{candidate_id}/answers/{message_id}/audio")
+def read_answer_audio(
+    candidate_id: UUID, message_id: int, db: Annotated[Database, Depends(get_db)]
+) -> Response:
+    """The candidate's voice for one answer: its stretches of speech, joined."""
+    interview = _interview(db, candidate_id)
+    message = next((m for m in db.list_messages(interview["id"]) if m["id"] == message_id), None)
+    paths = hr_notes.recordings(message) if message else []
+    if not paths:
+        raise HTTPException(404, "There is no recording for this answer.")
+    joined = np.concatenate([audio.read_wav(db.download_recording(path)) for path in paths])
+    return Response(audio.write_wav(joined, audio.RATE), media_type="audio/wav")
 
 
 @router.get("/salary")
