@@ -58,10 +58,14 @@ its scripts on other addresses.
    a computer, with a microphone. A refresh is fine, but closing the tab ends the interview.
 4. Back on the HR page, open the candidate. Review any flags, record the decision and export it.
 
+**Delete** on a candidate's card removes them for good: resume, answers, recordings, photo and
+scorecard.
+
 ## What the AI does and does not do
 
-- The AI words the questions, follows up and suggests scores. Every score needs a word-for-word
-  quote that code checks against the transcript.
+- The AI words the questions and follows up. To score, it answers yes/no checks, and each yes
+  needs a word-for-word quote that code checks against the transcript. Code turns the checks
+  into scores (see `docs/scoring-rubric.md`).
 - Code controls the order of the interview, compares salary with the band, picks the
   recommendation and blocks **Proceed** while a flag is open.
 - A person reviews the flags and makes the decision.
@@ -71,14 +75,52 @@ Edit the questions, competencies, company profile, candidate FAQ (`faq.yaml`) an
 `backend/app/content/`. The FAQ holds example facts for a made-up company.
 
 On the candidate page, quotes jump to the answer in the transcript beside them, and HR can play
-each recording. Before the interview the AI lists technical words from the resume, which help
-speech-to-text spell them.
+each recording.
+
+### Templates
+
+A template decides which questions an interview asks. Two come with the app: **Quick** (about 10
+minutes, the default) and **Full** (about 20). On the **Templates** page HR can copy one, tick
+questions from the bank, write their own, and add **themes**: topics the AI turns into a question
+for each candidate from their resume, before the interview starts. HR picks the default, or a
+template for one candidate when adding them. What a template does not cover is shown as not
+assessed. If you set the database up before templates, run `schema.sql` again.
+
+### Misheard words
+
+After the interview the candidate has three minutes to correct words that were heard wrong. The
+AI judges each change against the question and answer. Believable ones are applied before
+scoring; the others are not applied, and are flagged for HR. The AI cannot hear the audio, so a
+wrong change that sounds like the original can get through: HR can see every change and play the
+recording. If the candidate leaves without sending, the answers are scored as heard.
+
+Speech-to-text reads only a short hint, so it is given the core AI terms
+(`backend/app/content/terms.yaml`) first, then words listed from the resume when HR uploads it,
+then words listed once from the company content.
+
+Scoring makes up to 13 AI calls for each interview, which matters on a free tier.
 
 HR can turn the photo check on or off for each candidate (on by default). One webcam photo is
 checked for who is in view, dress and setting. It is a note for HR, never part of the score.
 
 A candidate who mentions self-harm is given a helpline (India) and offered to stop, and HR gets a
 flag. This is a safety net, not a reliable detector.
+
+## How answers were delivered
+
+For each longer spoken answer, the candidate page shows the delay before it started, long pauses,
+speaking pace and pitch, and notes where they differ clearly from the candidate's own first two
+answers. It is for HR to listen and judge: nothing is scored, and no emotion or confidence is
+inferred. Treat it with care:
+
+- Research links these cues to how speakers are **perceived**, not to how they do the job.
+- The limits for a "clear change" are our own starting values, not validated.
+- Loudness is left out, because the browser adjusts the microphone's volume by itself.
+- A bad connection, background noise or a speech difficulty can all change these figures.
+
+Pitch is measured with [openSMILE](https://github.com/audeering/opensmile-python), installed by
+`requirements.txt`. Its free licence does not cover commercial products: buy a licence from
+audEERING or remove it before selling this. Without it the other measures still work.
 
 ## Your own voice for the interviewer
 
@@ -96,6 +138,34 @@ name comes from the exact sentence; `app.voice.tts.line_file` gives it.
 - The ATS export is **mocked**: it downloads a JSON file and sends nothing.
 - HR access is one shared passcode.
 - Use mock candidates only. Free AI tiers may use the data you send them.
+
+## Next steps
+
+- **Role templates:** the demo is set up for one role. A template for each role would hold its
+  questions, competencies and salary bands, so HR could add a role without editing files.
+
+## Deployment
+
+The screens run on Vercel and the backend on an Ubuntu server, because the voice models need a
+program that keeps running. Run `schema.sql` in Supabase first.
+
+1. **Server.** Start an Ubuntu 24.04 server with at least 4 GB of memory and open ports 22, 80 and
+   443. On it:
+
+   ```
+   git clone <this repository> hr-interviewer
+   cd hr-interviewer
+   cp backend/.env.example backend/.env
+   nano backend/.env
+   bash deploy/setup-server.sh
+   ```
+
+   The script prints the backend's HTTPS address. Use a long HR passcode: the site is public.
+2. **Screens.** In Vercel, import the repository, set the root directory to `frontend`, add the
+   environment variable `BACKEND_URL` with that address, and deploy.
+
+The address is made from the server's IP address. If the server is stopped and started, the IP
+changes: run the script again and update `BACKEND_URL`, or give the server a fixed IP.
 
 ## Tests
 

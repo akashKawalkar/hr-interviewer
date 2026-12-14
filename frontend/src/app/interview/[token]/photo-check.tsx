@@ -87,7 +87,7 @@ export function PhotoCheck({
   }
 
   return (
-    <div className="mt-4 rounded border border-zinc-300 p-3">
+    <div className="mt-4 rounded-xl border border-line p-3">
       {step === "off" && (
         <>
           <p>
@@ -108,12 +108,12 @@ export function PhotoCheck({
             muted
             playsInline
             onPlaying={() => setShowing(true)}
-            className="w-full -scale-x-100 rounded"
+            className="w-full -scale-x-100 rounded-xl"
           />
           <button
             onClick={take}
             disabled={!showing}
-            className="mt-2 rounded bg-zinc-900 px-4 py-2 text-white disabled:opacity-50"
+            className="btn mt-2"
           >
             Take photo
           </button>
@@ -123,13 +123,13 @@ export function PhotoCheck({
       {step === "done" && (
         <>
           {result?.tips.length ? (
-            <ul className="list-disc pl-5 text-amber-700">
+            <ul className="list-disc pl-5 text-warn">
               {result.tips.map((tip) => (
                 <li key={tip}>{tip}</li>
               ))}
             </ul>
           ) : (
-            <p className="font-medium text-emerald-700">Photo saved. Your camera is now off.</p>
+            <p className="font-medium text-ok">Photo saved. Your camera is now off.</p>
           )}
           {!!result?.tips.length && result.retakes_left > 0 && (
             <button onClick={turnOn} className="mt-2 underline">
@@ -139,7 +139,7 @@ export function PhotoCheck({
         </>
       )}
       {error && (
-        <p role="alert" className="mt-2 text-red-700">
+        <p role="alert" className="mt-2 text-danger">
           {error}
         </p>
       )}

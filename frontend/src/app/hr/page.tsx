@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { api, errorText } from "@/lib/api";
 
@@ -24,8 +24,7 @@ type Candidate = {
 // The passcode is remembered only in this browser tab.
 const STORED = "hrPasscode";
 
-const field = "mt-1 w-full rounded border border-zinc-300 px-3 py-2";
-const button = "rounded bg-zinc-900 px-4 py-2 text-white disabled:opacity-50";
+const button = "btn";
 
 const finished = (c: Candidate) => c.status === "completed" || c.status === "abandoned";
 // HR's decision, or the AI's recommendation while there is none.
@@ -52,6 +51,10 @@ export default function HrPage() {
   const [scoring, setScoring] = useState(""); // id of the candidate being scored
   const [filter, setFilter] = useState("All");
   const [search, setSearch] = useState("");
+  const popup = useRef<HTMLDialogElement>(null); // add a candidate
+  const [addError, setAddError] = useState("");
+  const [templates, setTemplates] = useState<{ id: string; name: string }[]>([]);
+  const [defaultTemplate, setDefaultTemplate] = useState("");
 
   function show(code: string, rows: Candidate[]) {
     sessionStorage.setItem(STORED, code);
@@ -83,7 +86,7 @@ export default function HrPage() {
   async function addCandidate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    setError("");
+    setAddError("");
     setBusy(true);
     try {
       await api("/api/hr/candidates", {
@@ -92,9 +95,15 @@ export default function HrPage() {
         body: new FormData(form),
       });
       form.reset();
-      show(passcode, await fetchCandidates(passcode));
+      popup.current?.close();
+      // The dialog is closed now, so a failure from here on is shown on the page.
+      try {
+        show(passcode, await fetchCandidates(passcode));
+      } catch (e) {
+        setError(`The candidate was added, but the list did not refresh. ${errorText(e)}`);
+      }
     } catch (e) {
-      setError(errorText(e));
+      setAddError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -144,6 +153,21 @@ export default function HrPage() {
     }
   }
 
+  async function remove(c: Candidate) {
+    const warning = `Delete ${c.name}? Their resume, answers, recordings, photo and scorecard are removed for good.`;
+    if (!window.confirm(warning)) return;
+    setError("");
+    try {
+      await api(`/api/hr/candidates/${c.id}`, {
+        method: "DELETE",
+        headers: { "X-HR-Passcode": passcode },
+      });
+      show(passcode, await fetchCandidates(passcode));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
   async function copyLink(token: string) {
     const link = `${window.location.origin}/interview/${token}`;
     try {
@@ -155,23 +179,28 @@ export default function HrPage() {
   }
 
   const alert = error && (
-    <p role="alert" className="mt-4 rounded border border-red-300 bg-red-50 p-3">
+    <p role="alert" className="mt-4 alert">
       {error}
     </p>
   );
 
   if (candidates === null) {
     return (
-      <main className="mx-auto w-full max-w-sm px-6 py-16">
-        <h1 className="text-2xl font-semibold">HR sign in</h1>
-        <form onSubmit={signIn} className="mt-6 space-y-4">
-          <label className="block">
-            Passcode
-            <input name="passcode" type="password" required autoFocus className={field} />
-          </label>
-          <button className={button}>Sign in</button>
+      <main className="flex min-h-dvh items-center justify-center p-6">
+        <form onSubmit={signIn} className="card w-full max-w-xs space-y-4 p-6 text-center">
+          <h1 className="text-2xl font-semibold">HR sign in</h1>
+          <input
+            name="passcode"
+            type="password"
+            aria-label="Passcode"
+            placeholder="Passcode"
+            required
+            autoFocus
+            className="field text-center"
+          />
+          <button className={`${button} w-full`}>Sign in</button>
+          {alert}
         </form>
-        {alert}
       </main>
     );
   }
@@ -185,42 +214,104 @@ export default function HrPage() {
   const shown = found.filter(matches);
 
   return (
-    <main className="mx-auto w-full max-w-2xl px-6 py-12">
-      <h1 className="text-2xl font-semibold">Candidates</h1>
-      <p className="mt-2">
-        Pass-through to final round:{" "}
-        {decided.length
-          ? `${Math.round((100 * passed) / decided.length)}% (${passed} of ${decided.length} decided)`
-          : "no decisions yet"}
-      </p>
-      <Link href="/hr/salary" className="underline">
-        Salary band check
-      </Link>
-
-      <form onSubmit={addCandidate} className="mt-6 space-y-4 rounded border border-zinc-200 p-4">
-        <h2 className="font-semibold">Add a candidate</h2>
-        <label className="block">
-          Name
-          <input name="name" required maxLength={100} className={field} />
-        </label>
-        <label className="block">
-          Email
-          <input name="email" type="email" required maxLength={200} className={field} />
-        </label>
-        <label className="block">
-          Resume (PDF, up to 5 MB)
-          <input
-            name="resume"
-            type="file"
-            accept="application/pdf"
-            required
-            className={field}
-          />
-        </label>
-        <button disabled={busy} className={button}>
-          {busy ? "Uploading…" : "Add candidate"}
+    <main className="mx-auto w-full max-w-6xl px-6 py-12">
+      <header className="flex items-center gap-4">
+        <button
+          onClick={() => {
+            setAddError("");
+            popup.current?.showModal();
+            // Without the list, the default template is used.
+            api<{ default: string; templates: { id: string; name: string }[] }>(
+              "/api/hr/templates",
+              { headers: { "X-HR-Passcode": passcode } },
+            )
+              .then((loaded) => {
+                setTemplates(loaded.templates);
+                setDefaultTemplate(loaded.default);
+              })
+              .catch(() => setTemplates([]));
+          }}
+          aria-label="Add a candidate"
+          title="Add a candidate"
+          className="btn flex h-11 w-11 shrink-0 items-center justify-center p-0 text-2xl leading-none"
+        >
+          +
         </button>
-      </form>
+        <div>
+          <h1 className="text-2xl font-semibold">Candidates</h1>
+          <p className="text-sm text-muted">
+            Pass-through to final round:{" "}
+            {decided.length
+              ? `${Math.round((100 * passed) / decided.length)}% (${passed} of ${decided.length} decided)`
+              : "no decisions yet"}
+          </p>
+        </div>
+        <Link href="/hr/templates" className="btn-plain ml-auto text-sm">
+          Templates
+        </Link>
+        <Link href="/hr/salary" className="btn-plain text-sm">
+          Salary band check
+        </Link>
+      </header>
+
+      <dialog
+        ref={popup}
+        aria-labelledby="add-title"
+        className="card m-auto w-full max-w-md p-6 text-ink backdrop:bg-black/60"
+      >
+        <form onSubmit={addCandidate} className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 id="add-title" className="text-lg font-semibold">
+              Add a candidate
+            </h2>
+            <button
+              type="button"
+              onClick={() => popup.current?.close()}
+              aria-label="Close"
+              className="btn-plain px-3 py-1"
+            >
+              ✕
+            </button>
+          </div>
+          <label className="block">
+            Name
+            <input name="name" required maxLength={100} className="field" />
+          </label>
+          <label className="block">
+            Email
+            <input name="email" type="email" required maxLength={200} className="field" />
+          </label>
+          <label className="block">
+            Resume (PDF, up to 5 MB)
+            <input name="resume" type="file" accept="application/pdf" required className="field" />
+          </label>
+          {templates.length > 0 && (
+            <label className="block">
+              Interview template
+              <select
+                key={defaultTemplate}
+                name="template"
+                defaultValue={defaultTemplate}
+                className="field"
+              >
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {addError && (
+            <p role="alert" className="alert">
+              {addError}
+            </p>
+          )}
+          <button disabled={busy} className={`${button} w-full`}>
+            {busy ? "Uploading…" : "Add candidate"}
+          </button>
+        </form>
+      </dialog>
       {alert}
 
       <input
@@ -229,7 +320,7 @@ export default function HrPage() {
         placeholder="Search by name or email"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        className="mt-8 w-full rounded border border-zinc-300 px-3 py-2"
+        className="field mt-8"
       />
       <div className="mt-3 flex flex-wrap gap-2">
         {FILTERS.map(([label, test]) => (
@@ -238,26 +329,26 @@ export default function HrPage() {
             onClick={() => setFilter(label)}
             aria-pressed={filter === label}
             className={`rounded-full border px-3 py-1 text-sm ${
-              filter === label ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-300"
+              filter === label ? "border-accent bg-accent text-accent-ink" : "border-line bg-card"
             }`}
           >
             {label} {found.filter(test).length}
           </button>
         ))}
       </div>
-      <p className="mt-2 text-sm text-zinc-500">
+      <p className="mt-2 text-sm text-muted">
         Proceed, Hold and Reject show HR&apos;s decision, or the AI&apos;s recommendation if there is
         none yet.
       </p>
 
-      <ul className="mt-2 divide-y divide-zinc-200">
+      <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {shown.map((c) => (
-          <li key={c.id} className="flex items-center justify-between gap-4 py-3">
-            <div>
+          <li key={c.id} className="card flex flex-col items-start justify-between gap-3 p-4">
+            <div className="w-full min-w-0 space-y-1 break-words">
               <Link href={`/hr/candidates/${c.id}`} className="font-medium underline">
                 {c.name}
               </Link>
-              <p className="text-sm text-zinc-500">
+              <p className="text-sm text-muted">
                 {c.email} ·{" "}
                 {c.status === "abandoned" ? "ended early" : c.status.replace("_", " ")}
                 {c.form_submitted && " · form filled"}
@@ -268,7 +359,7 @@ export default function HrPage() {
                 </p>
               )}
               {c.hold_reasons.map((reason) => (
-                <p key={reason} className="text-sm text-amber-700">
+                <p key={reason} className="text-sm text-warn">
                   {reason}
                 </p>
               ))}
@@ -278,7 +369,7 @@ export default function HrPage() {
                 </p>
               )}
               {c.open_flags > 0 && (
-                <p className="text-sm text-red-700">
+                <p className="text-sm text-danger">
                   {c.open_flags} {c.open_flags === 1 ? "flag" : "flags"} to review
                 </p>
               )}
@@ -302,7 +393,7 @@ export default function HrPage() {
                   Photo check before the interview
                 </label>
               )}
-              {c.photo_concern && <p className="text-sm text-amber-700">Photo check: take a look</p>}
+              {c.photo_concern && <p className="text-sm text-warn">Photo check: take a look</p>}
               {!c.recommendation && c.status !== "invited" && (
                 <button
                   onClick={() => score(c.id)}
@@ -313,15 +404,20 @@ export default function HrPage() {
                 </button>
               )}
             </div>
-            <button onClick={() => copyLink(c.token)} className="shrink-0 underline">
-              {copied === c.token ? "Copied" : "Copy interview link"}
-            </button>
+            <div className="flex w-full items-center justify-between gap-3">
+              <button onClick={() => copyLink(c.token)} className="btn-plain text-sm">
+                {copied === c.token ? "Copied" : "Copy interview link"}
+              </button>
+              <button onClick={() => remove(c)} className="text-sm text-danger underline">
+                Delete
+              </button>
+            </div>
           </li>
         ))}
       </ul>
-      {candidates.length === 0 && <p className="text-zinc-500">No candidates yet.</p>}
+      {candidates.length === 0 && <p className="text-muted">No candidates yet.</p>}
       {candidates.length > 0 && shown.length === 0 && (
-        <p className="mt-2 text-zinc-500">No candidates match.</p>
+        <p className="mt-2 text-muted">No candidates match.</p>
       )}
     </main>
   );

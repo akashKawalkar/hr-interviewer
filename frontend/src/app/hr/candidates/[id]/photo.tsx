@@ -47,17 +47,17 @@ export function Photo({ url, result }: { url: string; result: PhotoResult }) {
     <div className="mt-2 flex flex-wrap gap-4">
       {source && (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={source} alt="Taken before the interview" className="w-56 rounded" />
+        <img src={source} alt="Taken before the interview" className="w-56 rounded-xl" />
       )}
       <div>
         {!result.checked && <p>The AI could not check this photo. Please look at it yourself.</p>}
         {rows.map(([label, value, fine]) => (
           <p key={label}>
-            {label}: <span className={fine ? "" : "font-medium text-amber-700"}>{value}</span>
+            {label}: <span className={fine ? "" : "font-medium text-warn"}>{value}</span>
           </p>
         ))}
         {result.note && <p className="mt-1">{result.note}</p>}
-        <p className="mt-2 text-sm text-zinc-500">
+        <p className="mt-2 text-sm text-muted">
           An AI&apos;s view of one photo. Not part of the score, and it cannot show who is off camera.
         </p>
       </div>

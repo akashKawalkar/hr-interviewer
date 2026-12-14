@@ -27,6 +27,13 @@ class FakeDatabase:
         self.candidate = None
         self.interview = None
         self.fail_upload = False
+        self.templates = {}  # what HR saved
+
+    def get_template_settings(self, role):
+        return self.templates
+
+    def set_template_settings(self, role, data):
+        self.templates = data
 
     def create_candidate(self, name, email, role):
         self.candidate = {"id": "c1", "name": name, "email": email, "role": role}

@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import engine, photo, scorecard
+from app import engine, photo, review, scorecard
 from app.content import Consent, get_consent, get_content
 from app.db import Database, get_db
 from app.llm import LLM, get_llm
@@ -48,11 +48,28 @@ class State(BaseModel):
     messages: list[ChatMessage] = []
     input: Literal["text", "salary"] | None = None  # what the chat should ask for
     think_seconds: int = 15  # how much thought the current question deserves
+    answer_time: str = ""  # a guide to the length of the answer; empty on follow-ups
     allow_typing: bool = False  # HR's switch, for a candidate who cannot use a microphone
     closing: bool = False  # the last question: silence simply ends the interview
     no_rush: bool = False  # just offered to stop: do not nudge
+    review: bool = False  # the interview is over and misheard words can still be corrected
     photo_required: bool = False  # HR's switch
     photo_taken: bool = False
+
+
+def _answer_time(interview: dict, candidate: dict, messages: list[dict]) -> str:
+    """The guide for a main question, as asked. A follow-up or an aside has none."""
+    last = next((m for m in reversed(messages) if m["sender"] == "agent"), None)
+    if not last:
+        return ""
+    return next(
+        (
+            q.answer_time
+            for q in engine.questions_for(candidate, interview["stated"])
+            if q.id == last.get("question_id") and q.text in last["content"]
+        ),
+        "",
+    )
 
 
 def state_of(
@@ -91,6 +108,8 @@ def state_of(
             state.think_seconds = interview["stated"].get("think_seconds", 15)
             state.closing = interview["stage"] == "close"
             state.no_rush = bool(interview["stated"].get("awaiting_choice"))
+            state.answer_time = _answer_time(interview, candidate, messages)
+    state.review = same_tab and step == "closed" and review.pending(interview["stated"])
     return state
 
 
@@ -113,11 +132,17 @@ def catch_up(
             if messages:
                 engine.answer(db, llm, interview, candidate, messages)
             else:
-                engine.greet(db, interview, candidate)
+                engine.greet(db, llm, interview, candidate)
             interview = db.get_interview(interview["id"])
-            if interview["status"] in ("completed", "abandoned"):  # it has just ended
-                background.add_task(scorecard.create_in_background, db, llm, interview["id"])
             messages = db.list_messages(interview["id"])
+            if interview["status"] in ("completed", "abandoned"):  # it has just ended
+                # A completed one is scored after the candidate has checked the words.
+                if interview["status"] == "completed" and review.offer(
+                    db, llm, interview, messages
+                ):
+                    interview = db.get_interview(interview["id"])
+                else:
+                    background.add_task(scorecard.create_in_background, db, llm, interview["id"])
     return state_of(interview, candidate, messages, key)
 
 
@@ -177,7 +202,8 @@ def submit_form(
     }
     candidate = db.update_candidate(candidate["id"], changes)
     resume = candidate.get("resume_text") or ""
-    background.add_task(vocabulary.prepare, db, llm, interview["id"], resume)
+    if "vocabulary" not in interview["stated"]:  # normally made when HR added the resume
+        background.add_task(vocabulary.prepare, db, llm, interview["id"], resume)
     return state_of(interview, candidate)
 
 
@@ -242,6 +268,8 @@ class Spoken(BaseModel):
     recordings: list[str] = Field(default_factory=list, max_length=20)
     speech_ms: int | None = Field(default=None, ge=0)
     transcribe_ms: int | None = Field(default=None, ge=0)
+    talk_ms: int | None = Field(default=None, ge=0)  # time spent speaking, pauses left out
+    pauses_ms: list[int] = Field(default_factory=list, max_length=100)  # silences between
 
 
 class Answer(BaseModel):
@@ -259,7 +287,12 @@ class Answer(BaseModel):
 
 @router.post("/messages")
 def send_message(
-    body: Answer, found: Found, db: Db, llm: Ai, background: BackgroundTasks, key: Key = ""
+    body: Answer,
+    found: Found,
+    db: Db,
+    llm: Ai,
+    background: BackgroundTasks,
+    key: Key = "",
 ) -> State:
     interview, candidate = found
     step = state_of(interview, candidate, key=key).step
@@ -316,3 +349,49 @@ def send_message(
         metrics=metrics,
     )
     return catch_up(db, llm, interview, candidate, key, background)
+
+
+def _reviewing(found: Found, key: Key = "") -> dict:
+    interview, _ = found
+    if not key or key != interview.get("session_key") or not review.pending(interview["stated"]):
+        raise HTTPException(409, "The time to correct your answers is over.")
+    return interview
+
+
+Reviewing = Annotated[dict, Depends(_reviewing)]
+
+
+class SpokenAnswerText(BaseModel):
+    id: int
+    question: str
+    text: str
+
+
+class ReviewSheet(BaseModel):
+    seconds_left: int
+    answers: list[SpokenAnswerText]
+
+
+@router.post("/review/open")
+def open_review(interview: Reviewing, db: Db) -> ReviewSheet:
+    spoken = review.answers(interview["stated"], db.list_messages(interview["id"]))
+    return ReviewSheet(seconds_left=review.open_review(db, interview), answers=spoken)
+
+
+class Changes(BaseModel):
+    changes: list[review.Change] = Field(default_factory=list, max_length=review.MAX_CHANGES)
+
+
+@router.post("/review")
+def send_review(
+    body: Changes, interview: Reviewing, db: Db, llm: Ai, background: BackgroundTasks
+) -> dict:
+    spoken = review.answers(interview["stated"], db.list_messages(interview["id"]))
+    if wrong := review.problem(body.changes, spoken):
+        raise HTTPException(422, wrong)
+    # Marked first, so that it cannot be sent twice.
+    stated = interview["stated"]
+    stated = stated | {"review": stated["review"] | {"done": True}}
+    db.update_interview(interview["id"], {"stated": stated})
+    background.add_task(review.finish, db, llm, interview["id"], body.changes)
+    return {"saved": True}

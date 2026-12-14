@@ -1,17 +1,16 @@
 """Everything HR sees about one candidate, gathered for the notes page."""
 
 from app import scorecard
-from app.content import get_content
+from app.engine import questions_for
 
 
-def _verify_answers(candidate: dict, messages: list[dict]) -> list[dict]:
+def _verify_answers(candidate: dict, stated: dict, messages: list[dict]) -> list[dict]:
     """What was said about joining date and location, to read beside the form."""
     if candidate["experience_years"] is None:
         return []
-    track = "fresher" if float(candidate["experience_years"]) == 0 else "experienced"
-    questions = get_content().questions[track]
-    # The first verify question is the introduction, which the form does not cover.
-    checked = [q for q in questions if q.stage == "verify"][1:]
+    questions = questions_for(candidate, stated)
+    # The introduction is left out: the form does not cover it.
+    checked = [q for q in questions if q.stage == "verify" and not q.id.endswith("_intro")]
     return [
         {"question": q.text, "message_id": m["id"], "answer": m["content"]}
         for q in checked
@@ -58,7 +57,7 @@ def build(candidate: dict, interview: dict, messages: list[dict], flags: list, c
         "ended": stated.get("ended"),
         "photo": interview.get("environment_check"),
         "candidate_questions": stated.get("candidate_questions", []),
-        "verify_answers": _verify_answers(candidate, messages),
+        "verify_answers": _verify_answers(candidate, stated, messages),
         "scorecard": card["data"] if card else None,
         "can_score": (done or stale) and not interview.get("final_decision"),
         "impressions": (
@@ -90,6 +89,7 @@ def build(candidate: dict, interview: dict, messages: list[dict], flags: list, c
                 "first_key_ms": (m.get("metrics") or {}).get("first_key_ms"),
                 "think_seconds": (m.get("metrics") or {}).get("think_seconds"),
                 "spoken": "voice" in (m.get("metrics") or {}),
+                "corrections": ((m.get("metrics") or {}).get("voice") or {}).get("corrections", []),
                 "has_audio": bool(recordings(m)),
             }
             for m in messages

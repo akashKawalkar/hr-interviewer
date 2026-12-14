@@ -1,0 +1,7 @@
+# Words that speech-to-text should always expect. Whisper reads only a short hint, so these go
+# first and the list must stay short (about 250 characters). The resume's and the company's words
+# are added automatically.
+terms:
+  [chunking, evals, RAG, LLM, embeddings, reranker, vector database, fine-tuning, LoRA,
+   prompt engineering, hallucination, inference, latency, tokens, agents, tool calling,
+   LangChain, LangGraph, FastAPI, PyTorch, Hugging Face]

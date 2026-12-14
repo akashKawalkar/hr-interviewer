@@ -1,0 +1,18 @@
+# Interview templates that come with the app. HR makes more on the Templates page.
+# The ids are question ids from questions.yaml.
+default: quick
+
+templates:
+  - id: quick
+    name: Quick (about 10 minutes)
+    fresher: [f_motivation, f_project, f_teamwork, f_pressure, f_feedback, f_salary, f_close]
+    experienced: [e_motivation, e_project, e_teamwork, e_setback, e_feedback, e_salary, e_close]
+
+  - id: full
+    name: Full (about 20 minutes)
+    fresher:
+      [f_intro, f_availability, f_location, f_motivation, f_project, f_explain, f_learning,
+       f_pressure, f_teamwork, f_feedback, f_working_style, f_salary, f_close]
+    experienced:
+      [e_intro, e_availability, e_location, e_motivation, e_project, e_explain, e_setback,
+       e_learning, e_teamwork, e_feedback, e_working_style, e_salary, e_close]

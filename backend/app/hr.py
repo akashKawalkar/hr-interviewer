@@ -5,16 +5,29 @@ from typing import Annotated
 from uuid import UUID
 
 import numpy as np
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel
 
-from app import ats, decisions, hr_notes, photo, scorecard
+from app import ats, decisions, hr_notes, photo, scorecard, templates
 from app.config import Settings, get_settings
 from app.content import get_content
 from app.db import Database, DatabaseError, get_db
 from app.llm import LLM, LLMError, get_llm
 from app.resume import MAX_BYTES, ResumeError, read_resume
-from app.voice import audio
+from app.voice import audio, delivery, vocabulary
+
+
+RUN_SCHEMA = "Run schema.sql again in the Supabase SQL editor, then reload this page."
 
 
 def require_passcode(
@@ -93,6 +106,9 @@ def create_candidate(
     name: Annotated[str, Form(max_length=100)],
     email: Annotated[str, Form(max_length=200, pattern=r"^\s*[^@\s]+@[^@\s]+\.[^@\s]+\s*$")],
     resume: Annotated[UploadFile, File()],
+    llm: Annotated[LLM, Depends(get_llm)],
+    background: BackgroundTasks,
+    template: Annotated[str, Form(max_length=40)] = "",  # empty: the default one
 ) -> Created:
     if not name.strip():
         raise HTTPException(422, "Enter the candidate's name.")
@@ -103,17 +119,24 @@ def create_candidate(
         raise HTTPException(422, str(error)) from error
 
     role = get_content().company.role
+    if template:
+        saved = templates.settings_for(db, role)
+        if template not in {t.id for t in [*templates.builtin(), *saved.custom]}:
+            raise HTTPException(422, "That template no longer exists. Reload the page.")
     candidate = db.create_candidate(name.strip(), email.strip(), role)
     path = None
     try:
         path = db.upload_resume(candidate["id"], pdf)
         db.update_candidate(candidate["id"], {"resume_path": path, "resume_text": text})
         interview = db.create_interview(candidate["id"])
+        if template:
+            db.update_interview(interview["id"], {"stated": {"template_id": template}})
     except DatabaseError:
         if path:
             db.delete_resume(path)
         db.delete_candidate(candidate["id"])
         raise
+    background.add_task(vocabulary.prepare, db, llm, interview["id"], text)
     return Created(token=interview["token"])
 
 
@@ -164,6 +187,16 @@ def read_notes(candidate_id: UUID, db: Annotated[Database, Depends(get_db)]) -> 
         db.list_flags(interview["id"]),
         db.get_scorecard(interview["id"]),
     )
+
+
+@router.delete("/candidates/{candidate_id}", status_code=204)
+def delete_candidate(candidate_id: UUID, db: Annotated[Database, Depends(get_db)]) -> None:
+    """Removes the candidate for good, with everything they gave and everything made from it."""
+    _candidate(db, candidate_id)
+    interview = db.get_interview_for_candidate(str(candidate_id))
+    # Files first: if that fails, the candidate is still listed and HR can try again.
+    db.delete_files(str(candidate_id), interview["id"] if interview else None)
+    db.delete_candidate(str(candidate_id))  # the database removes the rest with it
 
 
 @router.get("/candidates/{candidate_id}/resume")
@@ -248,6 +281,79 @@ def read_answer_audio(
         raise HTTPException(404, "There is no recording for this answer.")
     joined = np.concatenate([audio.read_wav(db.download_recording(path)) for path in paths])
     return Response(audio.write_wav(joined, audio.RATE), media_type="audio/wav")
+
+
+_pitches: dict[tuple[str, ...], dict | None] = {}  # recordings never change
+
+
+@router.get("/candidates/{candidate_id}/delivery")
+def read_delivery(candidate_id: UUID, db: Annotated[Database, Depends(get_db)]) -> dict:
+    """How the spoken answers sounded. Separate from the notes, as it reads every recording."""
+    interview = _interview(db, candidate_id)
+
+    def pitch_of(message: dict) -> dict | None:
+        paths = tuple(hr_notes.recordings(message))
+        if not paths or not delivery.pitch_available():
+            return None
+        if paths not in _pitches:
+            try:
+                parts = [audio.read_wav(db.download_recording(path)) for path in paths]
+                _pitches[paths] = delivery.pitch(np.concatenate(parts))
+            except (DatabaseError, audio.AudioError):
+                return None  # the other measures still show
+        return _pitches[paths]
+
+    return delivery.report(db.list_messages(interview["id"]), pitch_of)
+
+
+@router.get("/templates")
+def read_templates(db: Annotated[Database, Depends(get_db)]) -> dict:
+    content = get_content()
+    role = content.company.role
+    try:
+        db.get_template_settings(role)
+    except DatabaseError as error:
+        raise HTTPException(503, RUN_SCHEMA) from error
+    saved = templates.settings_for(db, role)
+    builtin = {t.id for t in templates.builtin()}
+    return {
+        "role": role,
+        "default": saved.default,
+        "templates": [
+            t.model_dump() | {"builtin": t.id in builtin}
+            for t in [*templates.builtin(), *saved.custom]
+        ],
+        "bank": {
+            track: [
+                {"id": q.id, "stage": q.stage, "text": q.text, "assesses": q.assesses}
+                for q in content.questions[track]
+            ]
+            for track in templates.TRACKS
+        },
+        "competencies": [
+            {
+                "name": c.name,
+                "subcriteria": [
+                    {"id": s.id, "name": s.name}
+                    for s in c.subcriteria
+                    if not s.from_follow_ups
+                ],
+            }
+            for c in content.competencies
+        ],
+    }
+
+
+@router.put("/templates")
+def save_templates(choice: templates.Settings, db: Annotated[Database, Depends(get_db)]) -> dict:
+    """Applies to interviews that start from now on."""
+    if wrong := templates.problem(choice):
+        raise HTTPException(422, wrong)
+    try:
+        db.set_template_settings(get_content().company.role, choice.model_dump())
+    except DatabaseError as error:
+        raise HTTPException(503, RUN_SCHEMA) from error
+    return {"saved": True}
 
 
 @router.get("/salary")

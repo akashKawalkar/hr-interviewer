@@ -22,14 +22,14 @@ type Salary = {
   }[];
 };
 
-const cell = "border-b border-zinc-200 py-2 pr-4 align-top";
+const cell = "border-b border-line py-2 pr-4 align-top";
 
 function Figure({ value, position }: { value: number | null; position: string | null }) {
   return (
     <td className={cell}>
       {rupees(value)}
       {position && (
-        <span className={`block text-sm ${position === "within" ? "text-green-700" : "text-red-700"}`}>
+        <span className={`block text-sm ${position === "within" ? "text-ok" : "text-danger"}`}>
           {position} band
         </span>
       )}
@@ -55,20 +55,20 @@ export default function SalaryPage() {
       </Link>
       <h1 className="mt-4 text-2xl font-semibold">Salary band check</h1>
       {error && (
-        <p role="alert" className="mt-4 rounded border border-red-300 bg-red-50 p-3">
+        <p role="alert" className="mt-4 alert">
           {error}
         </p>
       )}
-      {!data && !error && <p className="mt-6 text-zinc-500">Loading…</p>}
+      {!data && !error && <p className="mt-6 text-muted">Loading…</p>}
 
       {data && (
         <>
           <h2 className="mt-6 font-semibold">Candidates</h2>
-          <p className="text-sm text-zinc-500">
+          <p className="text-sm text-muted">
             Annual figures. A figure outside the band needs a person to review its flag.
           </p>
-          <table className="mt-2 w-full text-left">
-            <thead className="text-sm text-zinc-500">
+          <table className="card mt-2 w-full border-separate border-spacing-0 px-4 text-left">
+            <thead className="text-sm text-muted">
               <tr>
                 {["Candidate", "Band", "Expected (form)", "Expected (interview)", "Flag"].map((h) => (
                   <th key={h} className={`${cell} font-normal`}>
@@ -87,7 +87,7 @@ export default function SalaryPage() {
                   </td>
                   <td className={cell}>
                     {rupees(c.min_ctc)} to {rupees(c.max_ctc)}
-                    <span className="block text-sm text-zinc-500">{c.level}</span>
+                    <span className="block text-sm text-muted">{c.level}</span>
                   </td>
                   <Figure value={c.form_expected} position={c.form_position} />
                   <Figure value={c.interview_expected} position={c.interview_position} />
@@ -104,10 +104,10 @@ export default function SalaryPage() {
               ))}
             </tbody>
           </table>
-          {data.candidates.length === 0 && <p className="mt-2 text-zinc-500">No forms yet.</p>}
+          {data.candidates.length === 0 && <p className="mt-2 text-muted">No forms yet.</p>}
 
           <h2 className="mt-8 font-semibold">Approved bands</h2>
-          <table className="mt-2 text-left">
+          <table className="card mt-2 border-separate border-spacing-0 px-4 text-left">
             <tbody>
               {data.bands.map((b) => (
                 <tr key={`${b.role} ${b.level}`}>

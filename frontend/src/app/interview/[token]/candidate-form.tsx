@@ -7,7 +7,7 @@ import { api, errorText } from "@/lib/api";
 import type { State } from "./page";
 import { SalaryInput, toRupees } from "./salary-input";
 
-const field = "mt-1 w-full rounded border border-zinc-300 px-3 py-2";
+
 export function CandidateForm({ url, onDone }: { url: string; onDone: (state: State) => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -52,7 +52,7 @@ export function CandidateForm({ url, onDone }: { url: string; onDone: (state: St
           min={0}
           max={6}
           step="0.1"
-          className={field}
+          className="field"
         />
       </label>
       <SalaryInput name="current_ctc" label="Current salary, 0 if none" min={0} />
@@ -65,16 +65,16 @@ export function CandidateForm({ url, onDone }: { url: string; onDone: (state: St
           required
           min={0}
           max={365}
-          className={field}
+          className="field"
         />
       </label>
       <label className="block">
         Current location
-        <input name="current_location" required maxLength={100} className={field} />
+        <input name="current_location" required maxLength={100} className="field" />
       </label>
       <label className="block">
         Are you open to relocating?
-        <select name="open_to_relocate" required defaultValue="" className={field}>
+        <select name="open_to_relocate" required defaultValue="" className="field">
           <option value="" disabled>
             Choose one
           </option>
@@ -83,11 +83,11 @@ export function CandidateForm({ url, onDone }: { url: string; onDone: (state: St
           <option value="depends">It depends</option>
         </select>
       </label>
-      <button disabled={busy} className="rounded bg-zinc-900 px-4 py-2 text-white disabled:opacity-50">
+      <button disabled={busy} className="btn">
         {busy ? "Saving…" : "Submit"}
       </button>
       {error && (
-        <p role="alert" className="rounded border border-red-300 bg-red-50 p-3">
+        <p role="alert" className="alert">
           {error}
         </p>
       )}

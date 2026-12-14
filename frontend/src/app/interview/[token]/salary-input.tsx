@@ -23,9 +23,9 @@ export function SalaryInput({ name, label, min }: { name: string; label: string;
         step="0.01"
         value={lakhs}
         onChange={(e) => setLakhs(e.target.value)}
-        className="mt-1 w-full rounded border border-zinc-300 px-3 py-2"
+        className="field"
       />
-      <span className="text-sm text-zinc-500">
+      <span className="text-sm text-muted">
         {lakhs ? `${rupees.format(toRupees(lakhs))} per year` : "For example, 12.5"}
       </span>
     </label>

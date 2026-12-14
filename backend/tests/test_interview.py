@@ -27,6 +27,7 @@ class ChatDatabase(FakeDatabase):
         self.interview |= {"consented_at": "now", "stage": "verify", "question_id": None}
         self.interview["allow_typing"] = True  # most tests answer in text
         self.messages, self.flags = [], []
+        self.templates = {"default": "full"}
         self.started = datetime.now(UTC)
         self.bands = {
             ("AI Engineer", "fresher"): {"role": "AI Engineer", "level": "fresher", "min_ctc": 600_000, "max_ctc": 1_000_000},
@@ -37,6 +38,11 @@ class ChatDatabase(FakeDatabase):
 
     def get_interview(self, interview_id):
         return self.interview
+
+    def update_message(self, message_id, changes):
+        message = next(m for m in self.messages if m["id"] == message_id)
+        message |= changes
+        return message
 
     def list_messages(self, interview_id):
         return list(self.messages)
@@ -160,6 +166,12 @@ def test_start_greets_and_only_that_tab_can_continue(chat):
     assert chat.client.post(f"{URL}/messages", json={"client_msg_id": "x"}).status_code == 409
 
 
+def test_only_a_main_question_shows_how_long_to_answer(chat):
+    assert chat.start()["answer_time"] == "about 1 minute"
+    chat.db.messages[-1]["content"] = "Could you say more about that?"  # a follow-up
+    assert chat.client.get(URL, headers=HEADERS).json()["answer_time"] == ""
+
+
 def test_a_fresher_gets_the_fresher_questions(chat):
     chat.db.candidate["experience_years"] = 0
     chat.start()
@@ -215,7 +227,7 @@ def test_the_challenge_happens_once(chat):
     chat.ai.evasive = False
     chat.say()
     assert '"challenge":' not in chat.ai.calls[-1]
-    assert chat.db.interview["question_id"] == "e_working_style"
+    assert chat.db.interview["question_id"] == "e_feedback"
 
 
 def test_the_challenge_is_asked_even_if_the_ai_wants_to_move_on(chat):
@@ -391,7 +403,7 @@ def test_all_questions_and_scripted_texts_pass_filter():
             assert not has_prohibited_topic(q.text), f"{track}/{q.id} failed filter"
 
     db = ChatDatabase()
-    engine.greet(db, db.interview, db.candidate)
+    engine.greet(db, None, db.interview, db.candidate)
     scripted = [
         db.messages[0]["content"],
         engine.SCRIPTED_FOLLOW_UP,

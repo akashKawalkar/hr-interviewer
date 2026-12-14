@@ -80,6 +80,12 @@ create table if not exists scorecards (
   created_at      timestamptz not null default now()
 );
 
+-- HR's interview templates for a role, and which one is the default.
+create table if not exists template_settings (
+  role  text primary key,
+  data  jsonb not null default '{}'::jsonb
+);
+
 create table if not exists flags (
   id             bigint generated always as identity primary key,
   interview_id   uuid not null references interviews (id) on delete cascade,
@@ -99,7 +105,7 @@ alter table interviews add column if not exists photo_check boolean not null def
 -- Flag types added later.
 alter table flags drop constraint if exists flags_type_check;
 alter table flags add constraint flags_type_check
-  check (type in ('evasive', 'salary_out_of_band', 'distress', 'conduct'));
+  check (type in ('evasive', 'salary_out_of_band', 'distress', 'conduct', 'correction'));
 
 -- Saves a candidate message. Sending the same client_msg_id twice returns the first one.
 drop function if exists add_candidate_message(uuid, text, text, text);
@@ -179,9 +185,11 @@ alter table messages     enable row level security;
 alter table salary_bands enable row level security;
 alter table scorecards   enable row level security;
 alter table flags        enable row level security;
+alter table template_settings enable row level security;
 
 grant usage on schema public to service_role;
-grant all on candidates, interviews, messages, salary_bands, scorecards, flags to service_role;
+grant all on candidates, interviews, messages, salary_bands, scorecards, flags, template_settings
+  to service_role;
 grant usage, select on all sequences in schema public to service_role;
 revoke execute on function add_candidate_message(uuid, text, text, text, jsonb) from public, anon, authenticated;
 revoke execute on function save_agent_turn(uuid, bigint, text, text, text, text, text) from public, anon, authenticated;

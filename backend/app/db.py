@@ -82,6 +82,27 @@ class Database:
     def delete_candidate(self, candidate_id: str) -> None:
         self._send("DELETE", "/rest/v1/candidates", params={"id": f"eq.{candidate_id}"})
 
+    def delete_files(self, candidate_id: str, interview_id: str | None) -> None:
+        """Removes what is kept in storage, which deleting the rows leaves behind."""
+        self._remove(RESUME_BUCKET, [f"{candidate_id}.pdf"])
+        if not interview_id:
+            return
+        self._remove(PHOTO_BUCKET, [f"{interview_id}.jpg"])
+        # Listed rather than read from the messages: a recording can be saved without one.
+        while True:
+            found = self._send(
+                "POST",
+                f"/storage/v1/object/list/{RECORDING_BUCKET}",
+                json={"prefix": interview_id, "limit": 1000},
+            ).json()
+            if not found:
+                return
+            self._remove(RECORDING_BUCKET, [f"{interview_id}/{f['name']}" for f in found])
+
+    def _remove(self, bucket: str, paths: list[str]) -> None:
+        """A path that does not exist is not an error."""
+        self._send("DELETE", f"/storage/v1/object/{bucket}", json={"prefixes": paths})
+
     def upload_resume(self, candidate_id: str, pdf: bytes) -> str:
         path = f"{candidate_id}.pdf"
         self._send(
@@ -189,6 +210,17 @@ class Database:
                 "p_status": status,
             },
         ).json()
+
+    def update_message(self, message_id: int, changes: dict) -> dict:
+        return self._update("messages", message_id, changes)
+
+    # HR's interview templates and the default one, per role
+    def get_template_settings(self, role: str) -> dict:
+        row = self._one("template_settings", role=f"eq.{role}")
+        return row["data"] if row else {}
+
+    def set_template_settings(self, role: str, data: dict) -> None:
+        self._insert("template_settings", {"role": role, "data": data}, upsert=True)
 
     # Salary bands, scorecards, flags
     def get_band(self, role: str, level: str) -> dict | None:

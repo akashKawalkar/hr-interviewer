@@ -41,7 +41,7 @@ export function MicCheck({ onResult }: { onResult: (works: boolean) => void }) {
   }
 
   return (
-    <div className="mt-4 rounded border border-zinc-300 p-3">
+    <div className="mt-4 rounded-xl border border-line p-3">
       {status === "idle" && (
         <button onClick={check} className="underline">
           Check my microphone
@@ -53,7 +53,7 @@ export function MicCheck({ onResult }: { onResult: (works: boolean) => void }) {
           your computer is using, or contact HR.
         </p>
       )}
-      {status === "heard" && <p className="font-medium text-emerald-700">I can hear you.</p>}
+      {status === "heard" && <p className="font-medium text-ok">I can hear you.</p>}
       {(status === "waiting" || status === "heard") && <Meter bar={bar} active />}
       {status === "blocked" && (
         <p role="alert">

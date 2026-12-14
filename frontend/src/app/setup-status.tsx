@@ -22,18 +22,18 @@ export function SetupStatus() {
   }, []);
 
   if (health === "loading") {
-    return <p className="mt-8 text-zinc-500">Checking setup…</p>;
+    return <p className="mt-8 text-muted">Checking setup…</p>;
   }
   if (health === "offline") {
     return (
-      <p role="alert" className="mt-8 rounded border border-red-300 bg-red-50 p-4">
+      <p role="alert" className="mt-8 alert">
         The Python backend is not running. Start it, then refresh this page.
       </p>
     );
   }
   if (health.missing_keys.length > 0) {
     return (
-      <div role="alert" className="mt-8 rounded border border-amber-300 bg-amber-50 p-4">
+      <div role="alert" className="mt-8 note">
         <p>
           Add these to <code>backend/.env</code>, then restart the backend:
         </p>
@@ -46,7 +46,7 @@ export function SetupStatus() {
     );
   }
   return (
-    <p className="mt-8 rounded border border-green-300 bg-green-50 p-4">
+    <p className="mt-8 rounded-xl border border-ok/40 bg-chip p-3 text-chip-ink">
       All required keys are filled in. Voice is {health.voice_enabled ? "on" : "off"}.
     </p>
   );

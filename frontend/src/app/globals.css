@@ -1,7 +1,170 @@
 @import "tailwindcss";
 
+/*
+ * Polaris shapes on the "Orbital Aurora" sky. The sky is the same in both themes; dark (the
+ * default) puts dark glass cards on it, and data-theme="light" puts crisp white cards on it.
+ */
+:root {
+  color-scheme: dark;
+  --canvas: #050b12;
+  --card: rgba(17, 21, 34, 0.74);
+  --solid: #111522;
+  --line: rgba(255, 255, 255, 0.16);
+  --ink: #f8fafc;
+  --muted: #9fb0c5;
+  --pill: rgba(255, 255, 255, 0.09);
+  --accent: #10b981;
+  --accent-ink: #03241a;
+  --chip: rgba(16, 185, 129, 0.2);
+  --chip-ink: #6ee7b7;
+  --danger: #ff9a8c;
+  --danger-soft: rgba(239, 68, 68, 0.18);
+  --warn: #f6c76b;
+  --warn-soft: rgba(245, 158, 11, 0.18);
+  --ok: #6ee7b7;
+  --shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  /* The voice wave */
+  --wave-inner: #313544;
+  --wave-outer: #1e212b;
+  --wave-rim: rgba(255, 255, 255, 0.16);
+  --wave-1: rgba(168, 199, 250, 0.65);
+  --wave-2: rgba(94, 234, 212, 0.55);
+  --wave-3: rgba(196, 181, 253, 0.45);
+}
+
+/* Only what sits on a card turns light: text straight on the sky must stay pale. */
+:root[data-theme="light"] .card {
+  color-scheme: light;
+  --card: #ffffff;
+  --solid: #ffffff;
+  --line: #e5e5e5;
+  --ink: #1e1e1e;
+  --muted: #616161;
+  --pill: #f4f4f5;
+  --accent: #008060;
+  --accent-ink: #ffffff;
+  --chip: #d1fae5;
+  --chip-ink: #065f46;
+  --danger: #b4230c;
+  --danger-soft: #fee9e8;
+  --warn: #8a5300;
+  --warn-soft: #fff1d6;
+  --ok: #0c6b4b;
+  --shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  --wave-inner: #ffffff;
+  --wave-outer: #e6f6ef;
+  --wave-rim: #bfe5d5;
+  --wave-1: rgba(0, 128, 96, 0.75);
+  --wave-2: rgba(44, 182, 140, 0.65);
+  --wave-3: rgba(12, 81, 50, 0.4);
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-card: var(--card);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-pill: var(--pill);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-chip: var(--chip);
+  --color-chip-ink: var(--chip-ink);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-ok: var(--ok);
+}
+
+html {
+  background: var(--canvas);
+}
+
 body {
-  background: #ffffff;
-  color: #171717;
+  color: var(--ink);
   font-family: system-ui, "Segoe UI", Arial, sans-serif;
+}
+
+/* The aurora, drifting slowly behind everything. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(65% 60% at 15% 15%, rgba(16, 185, 129, 0.36) 0%, transparent 65%),
+    radial-gradient(60% 60% at 88% 20%, rgba(37, 99, 235, 0.38) 0%, transparent 65%),
+    radial-gradient(70% 55% at 50% 95%, rgba(13, 148, 136, 0.3) 0%, transparent 70%);
+  animation: aurora 10s ease-in-out infinite;
+}
+
+@keyframes aurora {
+  50% {
+    transform: scale(1.06) translate(6px, -6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body::before {
+    animation: none;
+  }
+}
+
+@layer base {
+  input,
+  textarea {
+    accent-color: var(--accent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  ::placeholder {
+    color: var(--muted);
+  }
+  button:not(:disabled),
+  select {
+    cursor: pointer;
+  }
+  option {
+    background: var(--solid);
+    color: var(--ink);
+  }
+  input[type="file"]::file-selector-button {
+    margin-right: 0.75rem;
+    border-radius: 9999px;
+    background: var(--pill);
+    color: var(--ink);
+    padding: 0.25rem 0.75rem;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-3xl border border-line bg-card text-ink;
+    box-shadow: var(--shadow);
+  }
+  dialog.card {
+    background: var(--solid);
+  }
+  .field {
+    @apply mt-1 w-full rounded-xl border border-line bg-card px-3 py-2;
+  }
+  /* The bevelled green pill, and its quieter partner. */
+  .btn {
+    @apply rounded-full bg-accent px-4 py-2 font-semibold text-accent-ink disabled:opacity-50;
+    border-bottom: 2px solid rgba(0, 0, 0, 0.28);
+  }
+  .btn-plain {
+    @apply rounded-full bg-pill px-4 py-2 font-medium text-ink disabled:opacity-50;
+    border-bottom: 2px solid rgba(0, 0, 0, 0.18);
+  }
+  .alert {
+    @apply rounded-xl border border-danger/40 bg-danger-soft p-3;
+  }
+  .note {
+    @apply rounded-xl border border-warn/40 bg-warn-soft p-3;
+  }
 }

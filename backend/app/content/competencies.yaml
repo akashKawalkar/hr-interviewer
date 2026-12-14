@@ -1,56 +1,110 @@
-# What gets scored, from 1 to 5. The id values are stored in the database:
-# change the wording freely, but do not rename an id once interviews exist.
+# What gets scored. Each sub-criterion is a few yes/no checks, judged by one AI call, and code
+# turns the checks passed into a score from 1 to 5. See docs/scoring-rubric.md.
+# The id values are stored in the database: change the wording freely, but do not rename an id
+# once interviews exist.
 rules:
-  - Every score needs a word-for-word quote from the candidate. Without one, report "not enough evidence".
-  - Judge what was said and done, not personality.
-  - Grammar, accent, nervousness and short pauses never lower a score.
+  - A check is passed only with a word-for-word quote from the candidate that shows it.
+  - Judge what was said and done, not personality or sincerity.
+  - Grammar, accent, vocabulary, length, filler words, nervousness and enthusiasm never matter.
+  - How much someone praises or blames themselves never matters; only what they did.
   - Freshers are judged on college projects and internships, not on missing job experience.
 
 competencies:
   - id: communication
     name: Communication
-    looks_for: Answers the question asked, in a clear order, and can explain technical work simply.
-    anchors:
-      1: Answers miss the question or cannot be followed, even after a follow-up.
-      3: Answers the question and is understandable, with some rambling or gaps.
-      5: Direct, well structured and easy to follow; adjusts when asked to simplify.
+    subcriteria:
+      - id: clarity
+        name: Clarity and structure
+        checks:
+          - { id: answers, label: Answers the question, text: Answers the question that was asked and stays on it. }
+          - { id: context, label: Gives the context, text: Gives the situation or problem before going into detail. }
+          - { id: order, label: Steps can be followed, text: Describes what happened in an order that can be followed. }
+          - { id: ending, label: Says how it ended, text: Says how it turned out. }
+      - id: translation
+        name: Technical/audience translation
+        checks:
+          - { id: everyday, label: Uses everyday words, text: Explains the technical idea in everyday words, or explains each term used. }
+          - { id: example, label: Gives an example, text: Gives an example or comparison a non-programmer would understand. }
+          - { id: key_point, label: Keeps the key point, text: The simple explanation still says what the thing does or why it matters, correctly. }
+      - id: teamwork
+        name: Teamwork
+        checks:
+          - { id: own_role, label: Separates own role, text: Makes clear which part was theirs and which was other people's. }
+          - { id: helped, label: Helped or relied on others, text: Describes helping a teammate or relying on one. }
+          - { id: credit, label: Gives credit, text: Credits someone else's idea, work or point. }
+      - id: conflict
+        name: Conflict resolution
+        checks:
+          - { id: other_view, label: States the other view, text: States what the other person thought or wanted. }
+          - { id: resolving, label: Acted to resolve it, text: Says what they themselves did to resolve it. }
+          - { id: outcome, label: Says the outcome, text: Says how it was resolved. }
+      - id: listening
+        name: Active listening
+        from_follow_ups: true  # judged on the answers to follow-ups, not on a question of its own
+        checks:
+          - { id: follow_up, label: Addresses the follow-up, text: The answer to the follow-up addresses what was actually asked. }
+          - { id: pushback, label: Answers the pushback, text: Answers the pushback directly, by agreeing or by giving a reason. }
 
   - id: motivation_learning
     name: Motivation and learning
-    looks_for: Reasons for wanting the role, learning agility and growth mindset.
-    anchors:
-      1: No clear reason for the role and no example of learning something.
-      3: A reasonable motive and one example of learning when required to.
-      5: Specific motive, learns unprompted, and changed approach after feedback or failure.
+    subcriteria:
+      - id: interest
+        name: Genuine interest
+        checks:
+          - { id: specific, label: Names something specific, text: Names something specific about this role or company. }
+          - { id: own_past, label: Links it to their past, text: Links that to their own past work or study. }
+          - { id: done, label: Already acted on it, text: Has already done something about that interest. }
+      - id: learning_agility
+        name: Learning agility
+        checks:
+          - { id: gap, label: Says what they did not know, text: Says what they did not know at the start. }
+          - { id: how, label: Says how they learned, text: Says how they went about learning it. }
+          - { id: used, label: Used it for real, text: Used what they learned on something real. }
+          - { id: adjusted, label: Changed approach, text: Changed their approach when they got stuck. }
 
   - id: ownership
     name: Ownership and accountability
-    looks_for: What the candidate did personally, proactiveness, reliability and owning mistakes.
-    anchors:
-      1: Own part is unclear, or problems are blamed entirely on others.
-      3: Clear about own tasks and finished them when asked.
-      5: Spotted and fixed problems unprompted, and states mistakes and what changed after.
+    subcriteria:
+      - id: initiative
+        name: Initiative
+        checks:
+          - { id: unasked, label: Started something unasked, text: Started something without being asked. }
+          - { id: beyond, label: Went beyond the assignment, text: Did more than was required. }
+          - { id: obstacle, label: Got past an obstacle, text: Kept going past an obstacle. }
+      - id: accountability
+        name: Accountability
+        checks:
+          - { id: own_part, label: States own part, text: States their own part in the problem. }
+          - { id: fixed, label: What they did to fix it, text: Says what they themselves did to fix it. }
+          - { id: changed, label: What they changed after, text: Says what they changed or would do differently afterwards. }
 
   - id: pressure_handling
     name: Handling pressure
-    looks_for: Concrete steps taken during a tight deadline or setback.
-    anchors:
-      1: No example, or the response was to give up or avoid the problem.
-      3: Coped and delivered, with limited planning or communication.
-      5: Prioritised, told the people affected early and delivered or renegotiated.
+    subcriteria:
+      - id: stress_tolerance
+        name: Stress tolerance
+        checks:
+          - { id: steps, label: Took concrete steps, text: Describes concrete steps they took. }
+          - { id: priorities, label: Set priorities, text: Chose what to do first or what to drop. }
+          - { id: told, label: Told the people affected, text: Told the people affected. }
 
   - id: role_fit
     name: Role fit
-    looks_for: Relevant experience, technical depth and impact on results.
-    anchors:
-      1: Little relevant work, or cannot explain choices in their own project.
-      3: Relevant work with a working explanation of the main choices.
-      5: Strong relevant work, explains trade-offs and shows measured results.
+    subcriteria:
+      - id: technical_depth
+        name: Technical depth
+        checks:
+          - { id: relevant, label: Work is relevant, text: The work described is relevant to the role. }
+          - { id: reason, label: Gives a reason for a choice, text: Gives a reason for a technical choice. }
+          - { id: trade_off, label: Names a trade-off, text: Names a trade-off, limitation or alternative. }
+          - { id: verified, label: Says how they checked it, text: Says how they checked that it worked, or gives a measured result. }
 
   - id: culture_fit
     name: Culture fit
-    looks_for: Teamwork and openness, especially how a disagreement was handled.
-    anchors:
-      1: Dismisses others' views or has no way of resolving disagreement.
-      3: Works fine with others and compromises when needed.
-      5: Seeks out other views, resolves disagreement with reasons and credits others.
+    subcriteria:
+      - id: openness
+        name: Openness
+        checks:
+          - { id: view, label: Describes a different view, text: Describes feedback or a view that differed from theirs. }
+          - { id: weighed, label: Weighed it with a reason, text: Gives a reason for accepting or rejecting it. }
+          - { id: admits, label: Admits a gap or mistake, text: Admits something they did not know or got wrong. }

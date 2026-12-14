@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app import salary
+from app import salary, templates
 from app.content import Question, get_content
 from app.db import Database, DatabaseError
 from app.guardrails import has_prohibited_topic
@@ -123,9 +123,23 @@ def turn_schema() -> dict:
     return schema
 
 
-def questions_for(candidate: dict) -> list[Question]:
-    track = "fresher" if float(candidate["experience_years"]) == 0 else "experienced"
-    return get_content().questions[track]
+def track_of(candidate: dict) -> str:
+    return "fresher" if float(candidate["experience_years"]) == 0 else "experienced"
+
+
+def questions_for(candidate: dict, stated: dict) -> list[Question]:
+    """This interview's questions, as fixed when it started. Before that, and for an interview
+    from before there were templates, the whole bank."""
+    if stated.get("questions"):
+        return [Question(**q) for q in stated["questions"]]
+    skipped = stated.get("skipped_questions", [])
+    return [q for q in get_content().questions[track_of(candidate)] if q.id not in skipped]
+
+
+def minutes_for(questions: list[Question]) -> int:
+    """Roughly how long it takes, to the nearest five minutes."""
+    total = sum(2 if q.stage == "assess" else 0.5 for q in questions)
+    return max(5, 5 * round(total / 5))
 
 
 def first_name(candidate: dict) -> str:
@@ -136,19 +150,31 @@ SALARY_BOXES = "Please use the boxes below."
 BACK_TO_QUESTION = "Back to my question."
 
 
-def introduction(role: str) -> str:
+def introduction(role: str, minutes: int) -> str:
     return (
         f"I'm the AI interviewer for the {role} role at {get_content().company.name}. This takes "
-        "about 20 minutes. There are no trick questions, so take your time."
+        f"about {minutes} minutes. There are no trick questions, so take your time. Under each question "
+        "you will see roughly how long to answer, only as a guide."
     )
 
 
-def greet(db: Database, interview: dict, candidate: dict) -> None:
-    question = questions_for(candidate)[0]
+def greet(db: Database, llm: LLM, interview: dict, candidate: dict) -> None:
+    stated = dict(interview["stated"])
+    # Fixed here, so that a change by HR never alters an interview that has started.
+    if "questions" not in stated:
+        chosen = templates.build(
+            db, llm, candidate, track_of(candidate), stated.get("template_id", "")
+        )
+        stated["questions"] = [q.model_dump() for q in chosen]
+    questions = questions_for(candidate, stated)
+    question = questions[0]
     # Paragraphs are spoken separately, so only the name has to be generated live.
     text = (
-        f"Hello {first_name(candidate)}.\n\n{introduction(candidate['role'])}\n\n{question.text}"
+        f"Hello {first_name(candidate)}.\n\n"
+        f"{introduction(candidate['role'], minutes_for(questions))}\n\n{question.text}"
     )
+    if question.stage == "salary":
+        text += f"\n\n{SALARY_BOXES}"
     saved = db.save_agent_turn(
         interview["id"],
         reply_to=None,
@@ -158,7 +184,7 @@ def greet(db: Database, interview: dict, candidate: dict) -> None:
         stage=question.stage,
     )
     if saved["content"] == text:
-        stated = interview["stated"] | {"think_seconds": question.think_seconds}
+        stated["think_seconds"] = question.think_seconds
         db.update_interview(interview["id"], {"stated": stated})
 
 
@@ -171,6 +197,22 @@ def _next_question(questions: list[Question], current: Question) -> Question | N
     return rest[0] if rest else None
 
 
+def _missing_points(question: Question) -> str:
+    """So that a candidate is asked for whatever they would otherwise be marked down for."""
+    points = [
+        check.text
+        for competency in get_content().competencies
+        for sub in competency.subcriteria
+        if sub.id in question.assesses
+        for check in sub.checks
+    ]
+    if not points:
+        return ""
+    return " Also use it when the answer does not yet cover one of these, and ask for that: " + (
+        " ".join(points)
+    )
+
+
 def _system_prompt(
     candidate: dict, current: Question, upcoming: Question | None, allowed: list[Move]
 ) -> str:
@@ -179,14 +221,20 @@ def _system_prompt(
     facts = "\n".join(f"{number}. {fact}" for number, fact in enumerate(content.faq, 1))
     moves = {
         "follow_up": '"follow_up": ask one short follow-up about the answer just given. Use it when '
-        "the answer is vague, evasive or missing the situation, their own action or the result.",
+        "the answer is vague, evasive or missing the situation, their own action or the result."
+        + _missing_points(current),
         "challenge": '"challenge": use this when the answer is clear. Gently push back once on what '
         "they just said (ask what they would do differently, or raise a fair counter-point).",
         "next": '"next": move on.',
     }
-    if upcoming:
+    if upcoming or allowed != ["next"]:
         task = "Allowed moves:\n" + "\n".join(moves[m] for m in allowed)
-        if "next" in allowed:
+        if "next" in allowed and not upcoming:
+            task += (
+                '\nThis is the last question. If you choose "next", thank them in '
+                '"acknowledgement", say the HR team will be in touch and leave "question" empty.'
+            )
+        elif "next" in allowed:
             task += '\nIf you choose "next", leave "question" empty: the next question is already written.'
         if len(allowed) > 1:
             task += '\nA follow-up or challenge stays on the current topic. Do not change subject.'
@@ -352,7 +400,7 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
     last = messages[-1]
     said = last["content"].strip()
     stated = dict(interview["stated"])
-    questions = questions_for(candidate)
+    questions = questions_for(candidate, stated)
     current = next(q for q in questions if q.id == interview["question_id"])
     minutes = _minutes_since(messages[0]["created_at"])
     upcoming = _next_question(questions, current)
@@ -366,6 +414,7 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
 
     if stated.pop("awaiting_choice", False):  # they were just offered to stop
         if silent or STOP.search(said):
+            stated["asides"] = stated.get("asides", []) + [last["id"]]  # not an answer
             _end(db, interview, stated, current, last, STOPPED_GOODBYE, "stopped")
             return
         if CARRY_ON.fullmatch(said):

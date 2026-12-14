@@ -6,19 +6,11 @@ import { createContext, use, useCallback, useContext, useEffect, useState } from
 import { api, errorText } from "@/lib/api";
 import { hrHeaders, rupees } from "@/lib/hr";
 
+import { Delivery } from "./delivery";
 import { Photo, type PhotoResult } from "./photo";
 import { ReviewForm } from "./review";
+import { type Score, Scores } from "./scores";
 import { type Selected, Transcript, type TranscriptMessage } from "./transcript";
-
-type Score = {
-  id: string;
-  name: string;
-  score: number | null;
-  quote: string;
-  reason: string;
-  message_id: number | null;
-  unverified?: boolean; // missing on older scorecards
-};
 
 type Notes = {
   name: string;
@@ -77,8 +69,8 @@ type Notes = {
   messages: TranscriptMessage[];
 };
 
-const card = "mt-6 rounded border border-zinc-200 p-4";
-const muted = "text-sm text-zinc-500";
+const card = "card mt-6 p-4";
+const muted = "text-sm text-muted";
 
 const words = (text: string) => text.replaceAll("_", " ");
 
@@ -109,7 +101,7 @@ function Quote({ text, message }: { text: string; message: number | null }) {
   return (
     <button
       onClick={() => message !== null && show(message, text)}
-      className="text-left italic underline decoration-zinc-300"
+      className="text-left italic underline decoration-muted"
     >
       “{text}”
     </button>
@@ -205,7 +197,7 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
     </Link>
   );
   const alert = error && (
-    <p role="alert" className="mt-4 rounded border border-red-300 bg-red-50 p-3">
+    <p role="alert" className="mt-4 alert">
       {error}
     </p>
   );
@@ -214,7 +206,7 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
     return (
       <main className="mx-auto w-full max-w-3xl px-6 py-12">
         {back}
-        {alert || <p className="mt-6 text-zinc-500">Loading…</p>}
+        {alert || <p className="mt-6 text-muted">Loading…</p>}
       </main>
     );
   }
@@ -245,47 +237,10 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
         <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
           <div>
       <section className={card}>
-        <h2 className="font-semibold">AI recommendation</h2>
-        {scorecard ? (
-          <>
-            <p className="mt-2 text-xl capitalize">
-              {scorecard.recommendation}
-              <span className={`ml-2 ${muted}`}>
-                average {scorecard.average ?? "—"} out of 5
-                {scorecard.incomplete && " · interview incomplete"}
-              </span>
-            </p>
-            {scorecard.hold_reasons && scorecard.hold_reasons.length > 0 && (
-              <ul className="mt-2 flex flex-wrap gap-2 text-sm">
-                {scorecard.hold_reasons.map((reason) => (
-                  <li key={reason} className="rounded border border-amber-300 bg-amber-50 px-2 py-1">
-                    {reason}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {scorecard.summary && (
-              <>
-                <p className="mt-3">{scorecard.summary}</p>
-                <p className={muted}>Summary written by AI. Check it against the transcript.</p>
-              </>
-            )}
-          </>
-        ) : (
-          <p className="mt-2">No scorecard yet.</p>
-        )}
-        {notes.can_score && (
-          <button onClick={score} disabled={scoring} className="mt-2 underline disabled:opacity-50">
-            {scoring ? "Scoring…" : scorecard ? "Score again" : "Generate scorecard"}
-          </button>
-        )}
-      </section>
-
-      <section className={card}>
         <h2 className="font-semibold">Flags</h2>
         {notes.flags.length === 0 && <p className="mt-2">None.</p>}
         {notes.flags.map((flag) => (
-          <div key={flag.id} className="mt-3 rounded border border-amber-300 bg-amber-50 p-3">
+          <div key={flag.id} className="mt-3 note">
             <p className="font-medium capitalize">
               {words(flag.type)} · {flagState(flag.type, flag.status)}
             </p>
@@ -309,6 +264,59 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
         ))}
       </section>
 
+      {scorecard && (
+        <section className={card}>
+          <h2 className="font-semibold">Scores</h2>
+          <p className={muted}>Open a score to see what was found, in the candidate&apos;s words.</p>
+          <Scores
+            scores={scorecard.scores}
+            quote={(text, message) => <Quote text={text} message={message} />}
+            jump={(message) => <Jump message={message} />}
+          />
+        </section>
+      )}
+
+      <section className={card}>
+        <h2 className="font-semibold">AI suggestion</h2>
+        {scorecard ? (
+          <>
+            <p className="mt-2 text-xl capitalize">
+              {scorecard.recommendation}
+              <span className={`ml-2 ${muted}`}>
+                average {scorecard.average ?? "—"} out of 5
+                {scorecard.incomplete && " · interview incomplete"}
+              </span>
+            </p>
+            <p className={muted}>
+              Based on {scorecard.scores.filter((c) => c.score !== null).length} of{" "}
+              {scorecard.scores.length} categories. A suggestion, not a decision.
+            </p>
+            {scorecard.hold_reasons && scorecard.hold_reasons.length > 0 && (
+              <ul className="mt-2 flex flex-wrap gap-2 text-sm">
+                {scorecard.hold_reasons.map((reason) => (
+                  <li key={reason} className="rounded-full border border-warn/40 bg-warn-soft px-3 py-1">
+                    {reason}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {scorecard.summary && (
+              <>
+                <p className="mt-3">{scorecard.summary}</p>
+                <p className={muted}>Summary written by AI. Check it against the transcript.</p>
+              </>
+            )}
+          </>
+        ) : (
+          <p className="mt-2">No scorecard yet.</p>
+        )}
+        {notes.can_score && (
+          <button onClick={score} disabled={scoring} className="mt-2 underline disabled:opacity-50">
+            {scoring ? "Scoring…" : scorecard ? "Score again" : "Generate scorecard"}
+          </button>
+        )}
+      </section>
+
       <section className={card}>
         <h2 className="font-semibold">Final decision</h2>
         {decision ? (
@@ -328,7 +336,7 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
         {notes.can_decide ? (
           <>
             {openFlags > 0 && (
-              <p className="mt-2 text-red-700">
+              <p className="mt-2 text-danger">
                 Proceed is blocked until the open flags are reviewed ({openFlags}).
               </p>
             )}
@@ -347,34 +355,6 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
           <p className={muted}>A decision can be recorded once the interview has ended.</p>
         )}
       </section>
-
-      {scorecard && (
-        <section className={card}>
-          <h2 className="font-semibold">Scores</h2>
-          <ul className="divide-y divide-zinc-200">
-            {scorecard.scores.map((s) => (
-              <li key={s.id} className="py-3">
-                <p className="flex justify-between gap-4 font-medium">
-                  {s.name}
-                  <span>
-                    {s.score !== null
-                      ? `${s.score} / 5`
-                      : s.unverified
-                        ? "Could not be verified"
-                        : "Not enough evidence"}
-                  </span>
-                </p>
-                {s.score !== null && (
-                  <>
-                    <Quote text={s.quote} message={s.message_id} />
-                    <p className={muted}>{s.reason}</p>
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       {notes.photo && (
         <section className={card}>
@@ -432,7 +412,7 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
               <Quote text={q.text} message={q.message_id} />{" "}
               <span className={muted}>({words(q.topic)})</span>
               {q.needs_reply && (
-                <span className="ml-2 rounded border border-amber-300 bg-amber-50 px-2 text-sm">
+                <span className="ml-2 rounded-full border border-warn/40 bg-warn-soft px-2 text-sm">
                   needs a reply
                 </span>
               )}
@@ -440,6 +420,8 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
           ))}
         </section>
       )}
+
+      <Delivery url={url} jump={(message) => <Jump message={message} />} />
 
       <section className={card}>
         <h2 className="font-semibold">Impressions</h2>

@@ -57,8 +57,9 @@ def _spoken(text: str) -> Response:
 @router.get("/speech/{index}")
 def speech(index: int, found: Found, db: Db, key: Key = "", part: int = 0) -> Response:
     """Speaks one sentence of one of the interviewer's messages, by its place in the chat. The
-    X-Parts header says how many there are. Also works for the goodbye, when the interview has
-    just closed."""
+    X-Parts header says how many there are. X-Words-Before and X-Words say which words of the
+    message this sentence is, so the screen can show them as they are spoken. Also works for the
+    goodbye, when the interview has just closed."""
     interview, _ = found
     if not key or key != interview.get("session_key"):
         raise HTTPException(409, "This interview is not open in this tab.")
@@ -70,6 +71,8 @@ def speech(index: int, found: Found, db: Db, key: Key = "", part: int = 0) -> Re
         raise HTTPException(404, "There is nothing to say.")
     response = _spoken(sentences[part])
     response.headers["X-Parts"] = str(len(sentences))
+    response.headers["X-Words-Before"] = str(sum(len(s.split()) for s in sentences[:part]))
+    response.headers["X-Words"] = str(len(sentences[part].split()))
     return response
 
 

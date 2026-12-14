@@ -10,3 +10,4 @@ python-multipart==0.0.34
 kokoro-onnx==0.6.1
 onnxruntime==1.32.0
 numpy==2.5.5
+opensmile==2.6.0

@@ -5,8 +5,8 @@ import { FormEvent, useState } from "react";
 import { api, errorText } from "@/lib/api";
 import { hrHeaders } from "@/lib/hr";
 
-const field = "mt-1 w-full rounded border border-zinc-300 px-3 py-2";
-const button = "rounded border border-zinc-900 px-3 py-1.5 capitalize disabled:opacity-40";
+const field = "field";
+const button = "btn-plain capitalize";
 
 type Choice = { value: string; label: string; disabled?: boolean };
 
@@ -72,7 +72,7 @@ export function ReviewForm({
         ))}
       </div>
       {error && (
-        <p role="alert" className="rounded border border-red-300 bg-red-50 p-3">
+        <p role="alert" className="alert">
           {error}
         </p>
       )}

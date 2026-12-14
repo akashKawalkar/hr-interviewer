@@ -101,6 +101,6 @@ def test_ats_export_needs_a_decision_and_leaves_out_the_transcript(chat):
     response = chat.client.get(f"{URL}/ats", headers=HR)
     data = response.json()
     assert data["mock"] and data["decision"]["final_decision"] == "hold"
-    assert data["scores"]["communication"] == 4
+    assert data["scores"]["communication"] == 5
     assert "I built the search part myself." not in response.text
     assert chat.client.get(f"{URL}/ats").status_code == 401

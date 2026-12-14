@@ -112,6 +112,15 @@ def test_speech_is_only_for_this_tab_and_only_the_interviewers_messages(chat, mo
     chat.say()
     assert chat.client.get(f"{URL}/voice/speech/0", headers=HEADERS).status_code == 200
     assert spoken == [tts.parts(chat.db.messages[0]["content"])[0]]
+    # The screen shows the words of each sentence as it is spoken.
+    content = chat.db.messages[0]["content"]
+    counted = 0
+    for part, sentence in enumerate(tts.parts(content)):
+        headers = chat.client.get(f"{URL}/voice/speech/0?part={part}", headers=HEADERS).headers
+        assert int(headers["X-Words-Before"]) == counted
+        assert int(headers["X-Words"]) == len(sentence.split())
+        counted += len(sentence.split())
+    assert counted == len(content.split())
     assert chat.client.get(f"{URL}/voice/speech/1", headers=HEADERS).status_code == 404
     assert chat.client.get(f"{URL}/voice/speech/0").status_code == 409
     assert chat.client.get(f"{URL}/voice/lines/nothing", headers=HEADERS).status_code == 404

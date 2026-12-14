@@ -1,10 +1,17 @@
 "use client";
 
-import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+  FormEvent,
+  KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { api, errorText } from "@/lib/api";
 
 import type { State } from "./page";
+import { split } from "./reveal";
 import { SalaryInput, toRupees } from "./salary-input";
 import { type SpokenAnswer, Voice } from "./voice";
 
@@ -22,11 +29,11 @@ type Props = {
   onState: (state: State) => void;
   /** The page was reloaded mid-interview, so we do not know when the question first appeared. */
   resumed: boolean;
+  /** The goodbye has been said. */
+  onEnded: () => void;
 };
 
-const button = "rounded bg-zinc-900 px-4 py-2 text-white disabled:opacity-50";
-
-export function Chat({ url, sessionKey, state, onState, resumed }: Props) {
+export function Chat({ url, sessionKey, state, onState, resumed, onEnded }: Props) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState<string | null>(null); // the answer on its way
   const [error, setError] = useState("");
@@ -38,6 +45,13 @@ export function Chat({ url, sessionKey, state, onState, resumed }: Props) {
   const skipTiming = useRef(resumed);
   const end = useRef<HTMLDivElement>(null);
   const count = state.messages.length;
+  // The newest question appears as it is spoken.
+  const [spoken, setSpoken] = useState({ index: -1, words: 0 });
+  const [draftHeard, setDraftHeard] = useState<{ words: string; countdown: number | null }>({
+    words: "",
+    countdown: null,
+  });
+  const shown = spoken.index === count - 1 ? spoken.words : 0;
 
   // A new question is on screen: start timing the answer.
   useEffect(() => {
@@ -47,8 +61,8 @@ export function Chat({ url, sessionKey, state, onState, resumed }: Props) {
   }, [count]);
 
   useEffect(() => {
-    end.current?.scrollIntoView({ behavior: "smooth" });
-  }, [count, sending]);
+    end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [count, sending, shown, draftHeard.words]);
 
   function noteTyping() {
     firstKeyAt.current ??= performance.now();
@@ -120,28 +134,15 @@ export function Chat({ url, sessionKey, state, onState, resumed }: Props) {
     send({ salary }, "Salary figures");
   }
 
-  const bubble = "max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-4 py-2";
-  const mine = `${bubble} self-end bg-zinc-900 text-white`;
+  const bubble = "max-w-[90%] shrink-0 whitespace-pre-wrap break-words rounded-2xl px-4 py-2 text-sm";
+  const theirs = `${bubble} self-start bg-pill`;
+  const mine = `${bubble} self-end bg-accent text-accent-ink`;
+  const { words, countdown } = draftHeard;
 
   return (
-    <section className="mt-6">
-      <div className="flex flex-col gap-3" aria-live="polite">
-        {state.messages.map((m, i) => (
-          <p key={i} className={m.sender === "agent" ? `${bubble} self-start bg-zinc-100` : mine}>
-            {m.content}
-          </p>
-        ))}
-        {sending && <p className={`${mine} opacity-60`}>{sending}</p>}
-        {sending && <p className="text-sm text-zinc-500">The interviewer is replying…</p>}
-      </div>
-
-      {error && (
-        <p role="alert" className="mt-4 rounded border border-red-300 bg-red-50 p-3">
-          {error}
-        </p>
-      )}
-
+    <section className="grid min-h-0 flex-1 gap-4 md:grid-cols-[minmax(0,1fr)_24rem] md:grid-rows-[minmax(0,1fr)]">
       <Voice
+        onEnded={onEnded}
         url={url}
         sessionKey={sessionKey}
         state={state}
@@ -161,47 +162,93 @@ export function Chat({ url, sessionKey, state, onState, resumed }: Props) {
           firstKeyAt.current = null;
         }}
         onSpeechStart={noteTyping}
+        onSpoke={(index, words) =>
+          setSpoken((now) =>
+            now.index === index && now.words === words ? now : { index, words },
+          )
+        }
+        shown={shown}
+        onDraft={(words, countdown) => setDraftHeard({ words, countdown })}
       />
-      {note && <p className="mt-3 text-sm text-amber-700">{note}</p>}
 
-      {state.input === "text" && typing && state.allow_typing && (
-        <div className="mt-4 flex items-end gap-3">
-          <textarea
-            aria-label="Your answer"
-            placeholder="Type your answer. Shift+Enter starts a new line."
-            rows={3}
-            maxLength={4000}
-            autoFocus
-            value={draft}
-            readOnly={sending !== null}
-            onKeyDown={onKeyDown}
-            onChange={(e) => {
-              noteTyping();
-              messageId.current = null;
-              setDraft(e.target.value);
-            }}
-            className="w-full rounded border border-zinc-300 px-3 py-2"
-          />
-          <button onClick={sendText} disabled={!!sending || !draft.trim()} className={button}>
-            Send
-          </button>
+      <aside className="card flex min-h-0 flex-col p-4">
+        <h2 className="border-b border-line pb-2 font-semibold">Conversation</h2>
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3">
+          {state.messages.map((m, i) => {
+            if (m.sender !== "agent") {
+              return (
+                <p key={i} className={mine}>
+                  {m.content}
+                </p>
+              );
+            }
+            const [said, unsaid] = split(m.content, i === count - 1 ? shown : Infinity);
+            return (
+              <p key={i} className={theirs}>
+                {said}
+                {/* Keeps the bubble at its full size, so nothing moves as words appear. */}
+                <span className="invisible">{unsaid}</span>
+              </p>
+            );
+          })}
+          {words && !sending && (
+            <div className="flex shrink-0 flex-col items-end gap-1" aria-live="polite">
+              <p className={`${bubble} border border-dashed border-accent`}>{words}</p>
+              <p className="text-xs text-muted">
+                {countdown === null
+                  ? "You can fix misheard words after the interview."
+                  : `Sending in ${countdown}… keep speaking to add more`}
+              </p>
+            </div>
+          )}
+          {sending && <p className={`${mine} opacity-60`}>{sending}</p>}
+          {sending && <p className="text-sm text-muted">The interviewer is replying…</p>}
+          <div ref={end} />
         </div>
-      )}
 
-      {state.input === "salary" && (
-        <form onSubmit={sendSalary} onInput={noteTyping} className="mt-4 space-y-4">
-          <SalaryInput name="current_ctc" label="Current salary, 0 if none" min={0} />
-          <SalaryInput name="expected_ctc" label="Expected salary" min={0.01} />
-          <button disabled={!!sending} className={button}>
-            Send
-          </button>
-        </form>
-      )}
+        <div className="space-y-3 empty:hidden">
+          {error && (
+            <p role="alert" className="alert text-sm">
+              {error}
+            </p>
+          )}
+          {note && <p className="note text-sm">{note}</p>}
 
-      {state.step === "closed" && (
-        <p className="mt-6 text-zinc-500">The interview has ended. You can close this tab.</p>
-      )}
-      <div ref={end} />
+          {state.input === "text" && typing && state.allow_typing && (
+            <div className="flex items-end gap-2">
+              <textarea
+                aria-label="Your answer"
+                placeholder="Type your answer. Shift+Enter starts a new line."
+                rows={3}
+                maxLength={4000}
+                autoFocus
+                value={draft}
+                readOnly={sending !== null}
+                onKeyDown={onKeyDown}
+                onChange={(e) => {
+                  noteTyping();
+                  messageId.current = null;
+                  setDraft(e.target.value);
+                }}
+                className="field resize-none text-sm"
+              />
+              <button onClick={sendText} disabled={!!sending || !draft.trim()} className="btn">
+                Send
+              </button>
+            </div>
+          )}
+
+          {state.input === "salary" && (
+            <form onSubmit={sendSalary} onInput={noteTyping} className="space-y-3 text-sm">
+              <SalaryInput name="current_ctc" label="Current salary, 0 if none" min={0} />
+              <SalaryInput name="expected_ctc" label="Expected salary" min={0.01} />
+              <button disabled={!!sending} className="btn">
+                Send
+              </button>
+            </form>
+          )}
+        </div>
+      </aside>
     </section>
   );
 }

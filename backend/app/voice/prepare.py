@@ -3,9 +3,10 @@
 import logging
 import time
 
-from app import engine
+from app import engine, templates
 from app.content import get_content
-from app.voice import tts, turn
+from app.llm import get_llm
+from app.voice import tts, turn, vocabulary
 from app.voice.api import LINES
 
 
@@ -15,7 +16,13 @@ def fixed_texts() -> list[str]:
     questions = [q.text for track in content.questions.values() for q in track]
     return [
         *LINES.values(),
-        engine.introduction(content.company.role),
+        *{
+            engine.introduction(
+                content.company.role, engine.minutes_for(templates.resolve(t, track))
+            )
+            for t in templates.builtin()
+            for track in templates.TRACKS
+        },
         *questions,
         engine.SALARY_BOXES,
         engine.SCRIPTED_FOLLOW_UP,
@@ -48,3 +55,7 @@ def prepare() -> None:
         log.warning("Voice not prepared: %s", error)
         return
     log.info("voice ready in %.0f s", time.perf_counter() - started)
+    try:
+        vocabulary.prepare_company(get_llm())
+    except Exception as error:
+        log.warning("No company word list: %s", error)

@@ -5,12 +5,20 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 
 import { Meter } from "./meter";
-import { type Mic, openMic, play, RATE, toWav } from "./mic";
+import { type Frame, type Mic, openMic, play, RATE, toWav } from "./mic";
 import type { State } from "./page";
+import { spokenWords, split } from "./reveal";
+import { Wave, type WaveState } from "./wave";
 
 export type SpokenAnswer = {
   text: string;
-  voice: { recordings: string[]; speech_ms: number; transcribe_ms: number };
+  voice: {
+    recordings: string[];
+    speech_ms: number;
+    transcribe_ms: number;
+    talk_ms: number;
+    pauses_ms: number[];
+  };
 };
 
 type Props = {
@@ -31,6 +39,14 @@ type Props = {
   /** The interviewer has finished speaking, or the candidate has started. */
   onListening: () => void;
   onSpeechStart: () => void;
+  /** How many words of message `index` have been spoken so far. */
+  onSpoke: (index: number, words: number) => void;
+  /** How many words of the current message to show. */
+  shown: number;
+  /** What has been heard of the answer, for the conversation panel. */
+  onDraft: (words: string, countdown: number | null) => void;
+  /** The goodbye has been said: there is nothing more to hear. */
+  onEnded: () => void;
 };
 
 type Phase = "thinking" | "speaking" | "listening";
@@ -41,7 +57,7 @@ const WAITS: Record<number, [number, number]> = {
   15: [2000, 6000],
   30: [3000, 8000],
 };
-const COUNTDOWN_MS = 2000; // always this long to see the words before they are sent
+const COUNTDOWN_MS = 2000; // the words stay this long, so there is time to add more
 const THINK_MS = 10_000; // free thinking time, then the nudge and the timer
 const THINK_LONG_MS = 20_000; // the same for the project question
 const AFTER_NUDGE_MS = 10_000; // then move on
@@ -70,6 +86,8 @@ const fresh = () => ({
   pending: 0, // stretches of speech still being turned into text
   speechMs: 0,
   transcribeMs: 0,
+  talkMs: 0, // time spent speaking, pauses left out
+  pausesMs: [] as number[], // the silences between stretches of speech
   startedAt: null as number | null,
   quietSince: 0,
   wordsAt: 0,
@@ -95,11 +113,13 @@ export function Voice(props: Props) {
 
   const mic = useRef<Mic | null>(null);
   const bar = useRef<HTMLDivElement>(null);
+  const loudness = useRef<number | null>(0); // of the interviewer's voice; null if not known
   const answer = useRef(fresh());
   const phaseRef = useRef<Phase>("thinking"); // the mic's answers count only when "listening"
   const turn = useRef(0); // goes up with each question, so that late work is dropped
   const talking = useRef(false);
   const beganEarly = useRef(false); // this stretch of speech started before our turn
+  const soundAt = useRef(0); // when this stretch of speech started
   const openedAt = useRef(0);
   const listenSince = useRef(0);
   const warnedAt = useRef<number | null>(null);
@@ -130,18 +150,23 @@ export function Voice(props: Props) {
   }
 
   /** Plays a line and resolves when it ends or is skipped. `show` marks the screen "Speaking". */
-  function say(path: string, text: string, show = true) {
+  function say(path: string, text: string, show = true, follow?: (frame: Frame | null) => void) {
     stop.current?.();
     return new Promise<void>((resolve) => {
       const done = () => {
         stop.current = null;
+        loudness.current = 0;
         resolve();
       };
       const started = () => {
         setLoading(false);
         if (show) setPhase("speaking");
       };
-      const cut = play(`${url}/voice/${path}`, sessionKey, text, started, done);
+      const frame = (next: Frame | null) => {
+        loudness.current = next && next.level;
+        follow?.(next);
+      };
+      const cut = play(`${url}/voice/${path}`, sessionKey, text, started, done, frame);
       stop.current = () => {
         cut();
         done();
@@ -226,6 +251,8 @@ export function Voice(props: Props) {
         recordings: current.recordings.slice(-20),
         speech_ms: Math.round(current.speechMs),
         transcribe_ms: Math.round(current.transcribeMs),
+        talk_ms: Math.round(current.talkMs),
+        pauses_ms: current.pausesMs.slice(-100),
       },
     });
     if (sent || turn.current !== asked) return; // the next question takes over
@@ -358,6 +385,7 @@ export function Voice(props: Props) {
     openMic({
       onSound: () => {
         talking.current = true;
+        soundAt.current = performance.now();
         beganEarly.current = phaseRef.current !== "listening";
         setHearing(true);
         setCountdown(null); // the first sound stops the countdown
@@ -382,7 +410,15 @@ export function Voice(props: Props) {
           if (ours < QUIET_MS + OVERLAP_MS) return;
           samples = samples.slice(-Math.ceil(((ours + LEAD_MS) / 1000) * RATE));
         }
-        answer.current.startedAt ??= warnedAt.current ?? now - (samples.length / RATE) * 1000;
+        const current = answer.current;
+        current.startedAt ??= warnedAt.current ?? now - (samples.length / RATE) * 1000;
+        // Timed for HR's view of how the answer was delivered. Done cuts the quiet short.
+        const began = Math.max(soundAt.current, openedAt.current);
+        current.talkMs += Math.max(0, now - (current.force ? 0 : QUIET_MS) - began);
+        if (current.parts.length) {
+          const pause = Math.round(began - current.quietSince);
+          if (pause > 0) current.pausesMs.push(pause);
+        }
         void heard(samples);
       },
       onLevel: (level) => {
@@ -427,11 +463,22 @@ export function Voice(props: Props) {
       await acknowledged.current;
       if (turn.current !== asked) return;
       setLoading(true);
-      await say(`speech/${count - 1}`, last.content);
+      await say(`speech/${count - 1}`, last.content, true, (frame) =>
+        latest.current.onSpoke(
+          count - 1,
+          frame ? spokenWords(last.content, frame) : Number.MAX_SAFE_INTEGER,
+        ),
+      );
+      // Finished, skipped or never played: the whole text is there to read.
+      latest.current.onSpoke(count - 1, Number.MAX_SAFE_INTEGER);
       if (turn.current !== asked) return;
       setLoading(false);
       startListening();
-      if (latest.current.state.step === "closed") mic.current?.destroy();
+      if (latest.current.state.step === "closed") {
+        mic.current?.destroy();
+        mic.current = null; // closing it twice is an error
+        latest.current.onEnded();
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [count]);
@@ -443,113 +490,153 @@ export function Voice(props: Props) {
     }
   }
 
-  const skipVoice = (
-    <button onClick={() => stop.current?.()} className="text-sm underline">
-      Skip
-    </button>
-  );
-
-  if (state.step === "closed") {
-    return phase === "speaking" ? <div className="mt-4">{skipVoice}</div> : null;
-  }
-
+  const closed = state.step === "closed";
   const thinking = phase === "thinking" || props.sending;
   const listening = !thinking && phase === "listening";
-  const open = listening && !typing && state.input === "text" && !micError;
+  const open = listening && !closed && !typing && state.input === "text" && !micError;
   const started = spoke;
-  const status = micError
-    ? "Microphone not available"
+  const speaking = !thinking && phase === "speaking";
+  const status = speaking
+    ? "Speaking"
+    : closed && !thinking
+      ? "Interview ended"
+      : micError
+        ? "Microphone not available"
+        : thinking
+          ? "Thinking…"
+          : typing
+            ? "Your turn: type your answer"
+            : state.input === "salary"
+              ? "Your turn: fill in the boxes on the right"
+              : !micReady
+                ? "Starting your microphone…"
+                : hearing
+                  ? "Hearing you"
+                  : started
+                    ? "Got it"
+                    : "Your turn";
+  const wave: WaveState = speaking
+    ? "speaking"
     : thinking
-      ? "Thinking…"
-      : phase === "speaking"
-        ? "Speaking"
-        : typing
-          ? "Your turn: type your answer"
-          : state.input === "salary"
-            ? "Your turn: fill in the boxes below"
-            : !micReady
-              ? "Starting your microphone…"
-              : hearing
-                ? "Hearing you"
-                : started
-                  ? "Got it"
-                  : "Your turn";
-  const dot =
-    phase === "speaking" && !thinking
-      ? "bg-sky-500"
-      : open && micReady
-        ? "bg-emerald-500"
-        : "bg-zinc-400";
+      ? "thinking"
+      : closed
+        ? "idle"
+        : "listening";
+
+  const draft = open ? words : "";
+  const sendingIn = open ? countdown : null;
+  useEffect(() => {
+    latest.current.onDraft(draft, sendingIn);
+  }, [draft, sendingIn]);
+
+  const question = [...state.messages].reverse().find((m) => m.sender === "agent")?.content ?? "";
+  const [said, unsaid] = split(question, props.shown);
+
+  // A long question scrolls along with the voice.
+  const box = useRef<HTMLDivElement>(null);
+  const reached = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const list = box.current;
+    const mark = reached.current;
+    if (list && mark) list.scrollTop = mark.offsetTop - list.clientHeight + 48;
+  }, [props.shown]);
 
   return (
-    <div className="sticky bottom-0 mt-4 space-y-3 border-t border-zinc-200 bg-white py-3">
-      {micError && (
-        <p role="alert" className="text-sm text-red-700">
+    <div className="card flex min-h-0 flex-col items-center gap-3 p-4">
+      <div className="flex w-full items-start justify-between gap-4">
+        <span className="text-sm font-medium text-muted">AI Interviewer · {state.role}</span>
+        {!closed && (
+          <div className="w-36 shrink-0 rounded-xl border border-line bg-pill px-3 py-2 text-xs font-medium">
+            You ({micError ? "No mic" : micReady ? "Mic On" : "Starting…"})
+            <Meter bar={bar} active={hearing} />
+          </div>
+        )}
+      </div>
+
+      {micError && !closed && (
+        <p role="alert" className="alert w-full max-w-lg text-sm">
           {micError}{" "}
           {state.allow_typing
             ? "You can type your answers."
             : "Allow it in the address bar and reload the page, or contact HR."}
         </p>
       )}
-      <div className="flex min-h-10 items-center gap-3">
-        <span
+
+      <div className="relative shrink-0">
+        <div
           aria-hidden="true"
-          className={`h-3 w-3 shrink-0 rounded-full ${dot} ${thinking || hearing ? "animate-pulse" : ""}`}
+          className="absolute inset-0 rounded-full opacity-40 blur-2xl"
+          style={{ background: "radial-gradient(circle at 35% 35%, #5eead4, #008060)" }}
         />
-        <p className="text-xl font-semibold" aria-live="polite">
-          {status}
-        </p>
-        {open && countdown !== null && (
-          <p className="text-sm text-zinc-500">
-            Sending in {countdown}… keep talking to add more
-          </p>
-        )}
-        <div className="ml-auto flex items-center gap-4">
-          {phase === "speaking" && !thinking && skipVoice}
-          {thinking && loading && !props.sending && (
-            <button onClick={() => stop.current?.()} className="text-sm underline">
-              Answer now
-            </button>
-          )}
-          {open && <Ring remaining={elapsed === null ? LIMIT_MS : Math.max(0, LIMIT_MS - elapsed)} />}
+        <div className="relative">
+          <Wave state={wave} level={loudness} />
         </div>
       </div>
-      {open && <Meter bar={bar} active={hearing} />}
+      <p className="text-lg font-semibold" aria-live="polite">
+        {status}
+      </p>
+      <div className="flex min-h-24 w-full max-w-2xl flex-1 flex-col items-center">
+        {question && (
+          // The rounded box itself scrolls, so a long question keeps its corners.
+          <div
+            ref={box}
+            className="relative max-h-full w-full overflow-y-auto rounded-3xl bg-pill px-5 py-3"
+          >
+            <p className="text-center whitespace-pre-wrap">
+              {said}
+              <span ref={reached} />
+              {/* Takes its place already, so the text does not move as it appears. */}
+              <span className="invisible">{unsaid}</span>
+            </p>
+          </div>
+        )}
+        {!closed && !unsaid && state.answer_time && (
+          <p className="mt-2 text-sm text-muted">
+            Suggested answer: {state.answer_time}. Only a guide.
+          </p>
+        )}
+      </div>
+      {note && <p className="note text-sm">{note}</p>}
 
-      {open && words && (
-        <p className="ml-auto w-fit max-w-[85%] rounded-lg border border-zinc-300 px-4 py-2">
-          {words}
-        </p>
-      )}
-      {note && <p className="text-sm text-amber-700">{note}</p>}
-      <div className="flex items-center gap-4">
+      <div className="flex min-h-14 flex-wrap items-center justify-center gap-3 rounded-full border border-line bg-card px-4 py-2 shadow-sm empty:hidden">
+        {speaking && (
+          <button onClick={() => stop.current?.()} className="btn-plain">
+            Skip
+          </button>
+        )}
+        {!closed && thinking && loading && !props.sending && (
+          <button onClick={() => stop.current?.()} className="btn-plain">
+            Answer now
+          </button>
+        )}
         {open && started && (
-          <button onClick={doneSpeaking} className="rounded bg-zinc-900 px-4 py-2 text-white">
+          <button onClick={doneSpeaking} className="btn">
             Done speaking
           </button>
         )}
-        {failed && (
-          <button onClick={() => void submit(words, false)} className="rounded border px-4 py-2">
+        {!closed && failed && (
+          <button onClick={() => void submit(words, false)} className="btn">
             Send again
           </button>
         )}
-        {state.allow_typing && state.input === "text" && !micError && (
+        {!closed && state.allow_typing && state.input === "text" && !micError && (
           <button
             onClick={() => {
               clearAnswer();
               props.onTyping(!typing);
               startListening();
             }}
-            className="text-sm underline"
+            className="btn-plain"
           >
             {typing ? "Speak instead" : "Type instead"}
           </button>
         )}
-        {state.allow_typing && offerSkip && state.input === "text" && (
-          <button onClick={() => void props.onSkipUnclear()} className="text-sm underline">
+        {!closed && state.allow_typing && offerSkip && state.input === "text" && (
+          <button onClick={() => void props.onSkipUnclear()} className="btn-plain">
             Skip this question
           </button>
         )}
+        {open && <Ring remaining={elapsed === null ? LIMIT_MS : Math.max(0, LIMIT_MS - elapsed)} />}
       </div>
     </div>
   );
@@ -560,7 +647,7 @@ function Ring({ remaining }: { remaining: number }) {
   const length = 2 * Math.PI * 16;
   const used = LIMIT_MS - remaining;
   const colour =
-    remaining === 0 ? "text-red-600" : used >= AMBER_MS ? "text-amber-500" : "text-zinc-400";
+    remaining === 0 ? "text-danger" : used >= AMBER_MS ? "text-warn" : "text-muted";
   const seconds = Math.ceil(remaining / 1000);
   return (
     <div className={`flex items-center gap-2 ${colour} ${remaining === 0 ? "animate-pulse" : ""}`}>

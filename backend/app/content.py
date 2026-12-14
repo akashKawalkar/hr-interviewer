@@ -22,20 +22,36 @@ class Company(BaseModel):
     values: list[str]
 
 
+class Check(BaseModel):
+    """One yes/no thing to look for in the answers."""
+
+    id: str
+    label: str  # what HR reads
+    text: str  # what the AI is asked
+
+
+class Subcriterion(BaseModel):
+    id: str
+    name: str
+    checks: list[Check]
+    from_follow_ups: bool = False  # judged on answers to follow-ups, whatever the question
+
+
 class Competency(BaseModel):
     id: str
     name: str
-    looks_for: str
-    anchors: dict[int, str]
+    subcriteria: list[Subcriterion]
 
 
 class Question(BaseModel):
     id: str
     stage: Stage
     text: str
-    competencies: list[str] = []
+    assesses: list[str] = []  # sub-criteria ids
     think_seconds: int = 15  # thinking time it deserves, to compare pauses like with like
     challenge: bool = False  # may carry the one gentle challenge
+    answer_time: str = ""  # how long a full answer usually takes, shown to the candidate
+    theme: str = ""  # a topic from a template; the AI words the text for each candidate
 
 
 class Consent(BaseModel):
@@ -58,6 +74,10 @@ class Content(BaseModel):
         if len(known) != len(self.competencies):
             raise ValueError("competency ids must be unique")
 
+        subs = [s for c in self.competencies for s in c.subcriteria]
+        if len({s.id for s in subs}) != len(subs):
+            raise ValueError("sub-criterion ids must be unique")
+
         ids = [q.id for qs in self.questions.values() for q in qs]
         if len(set(ids)) != len(ids):
             raise ValueError("question ids must be unique")
@@ -66,11 +86,12 @@ class Content(BaseModel):
             order = [STAGES.index(q.stage) for q in questions]
             if order != sorted(order):
                 raise ValueError(f"{track}: questions must be in stage order")
-            used = {c for q in questions for c in q.competencies}
-            if used - known:
-                raise ValueError(f"{track}: unknown competencies {used - known}")
-            if known - used:
-                raise ValueError(f"{track}: no question covers {known - used}")
+            used = {s for q in questions for s in q.assesses}
+            asked = {s.id for s in subs if not s.from_follow_ups}
+            if used - asked:
+                raise ValueError(f"{track}: unknown sub-criteria {used - asked}")
+            if asked - used:
+                raise ValueError(f"{track}: no question covers {asked - used}")
         return self
 
 

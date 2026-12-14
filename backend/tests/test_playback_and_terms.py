@@ -37,12 +37,20 @@ def test_the_terms_are_cleaned_and_kept(chat):
     vocabulary.prepare(chat.db, Lister(), "i1", "resume")
     assert chat.db.interview["stated"]["vocabulary"] == ["PaddleOCR", "Camelot", "FastAPI"]
     assert "Camelot" in vocabulary.hint(chat.db.interview["stated"]["vocabulary"])
-    assert vocabulary.hint([]) == ""
 
 
-def test_a_long_list_stays_within_the_hint_limit():
-    terms = vocabulary._clean([f"technology number {n}" for n in range(100)])
-    assert len(", ".join(terms)) <= vocabulary.MAX_CHARS
+def test_whisper_always_knows_the_core_terms_within_its_limit():
+    hint = vocabulary.hint([f"technology number {n}" for n in range(100)])
+    assert "chunking" in hint and "evals" in hint and "technology number 0" in hint
+    assert len(hint) <= vocabulary.MAX_CHARS + 40
+
+
+def test_the_company_list_is_made_only_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(vocabulary, "CACHE_DIR", tmp_path)
+    assert vocabulary.company_terms() == []
+    vocabulary.prepare_company(Lister())
+    vocabulary.prepare_company(None)  # would fail if it asked again
+    assert "Camelot" in vocabulary.company_terms()
 
 
 def test_a_failed_list_changes_nothing(chat):

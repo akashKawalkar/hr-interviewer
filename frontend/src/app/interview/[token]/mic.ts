@@ -95,6 +95,28 @@ function browserVoice(text: string, started: () => void, done: () => void) {
   speechSynthesis.speak(utterance);
 }
 
+/** Where the voice has got to: the words of the piece being played, and how far into it. */
+export type Frame = { level: number; before: number; count: number; fraction: number };
+
+const STEP = 0.03; // seconds of sound for each loudness value
+
+/** Loudness over time, worked out from the file, so playback itself is left alone. */
+async function loudness(blob: Blob): Promise<number[]> {
+  try {
+    const context = new OfflineAudioContext(1, 1, 44100);
+    const sound = await context.decodeAudioData(await blob.arrayBuffer());
+    const samples = sound.getChannelData(0);
+    const size = Math.round(sound.sampleRate * STEP);
+    const values: number[] = [];
+    for (let at = 0; at < samples.length; at += size) {
+      values.push(level(samples.subarray(at, at + size)));
+    }
+    return values;
+  } catch {
+    return [];
+  }
+}
+
 /** Plays the server's recording of a line. Returns a function that cuts it off. */
 export function play(
   url: string,
@@ -102,9 +124,11 @@ export function play(
   fallbackText: string,
   started: () => void, // sound is actually coming out
   done: () => void,
+  onFrame: (frame: Frame | null) => void, // null: the timing is not known
 ): () => void {
   let stopped = false;
   let audio: HTMLAudioElement | null = null;
+  let drawing = 0;
   const finish = () => {
     if (stopped) return;
     stopped = true;
@@ -117,22 +141,51 @@ export function play(
       headers: { "X-Session-Key": sessionKey },
     });
     if (!response.ok) throw new Error("no voice");
-    return { blob: await response.blob(), parts: Number(response.headers.get("X-Parts") ?? 1) };
+    const header = (name: string, otherwise: number) =>
+      Number(response.headers.get(name) ?? otherwise);
+    const blob = await response.blob();
+    return {
+      blob,
+      levels: await loudness(blob),
+      parts: header("X-Parts", 1),
+      before: header("X-Words-Before", 0),
+      count: header("X-Words", 0),
+    };
   };
 
   // False when the browser refuses to play, as it can before the page has been clicked.
-  const playOne = (blob: Blob) =>
+  const playOne = ({ blob, levels, before, count }: Awaited<ReturnType<typeof load>>) =>
     new Promise<boolean>((resolve) => {
       const source = URL.createObjectURL(blob);
       const ended = (played: boolean) => {
+        cancelAnimationFrame(drawing);
         URL.revokeObjectURL(source);
         resolve(played);
       };
-      audio = new Audio(source);
-      audio.onplaying = started;
-      audio.onended = () => ended(true);
-      audio.onerror = () => ended(false);
-      audio.play().catch(() => ended(false));
+      const player = (audio = new Audio(source));
+      const follow = () => {
+        if (stopped || player.paused) return;
+        // An older server does not say which words these are: then show the whole text.
+        onFrame(
+          count
+            ? {
+                level: levels[Math.floor(player.currentTime / STEP)] ?? 0,
+                before,
+                count,
+                fraction: player.duration ? player.currentTime / player.duration : 0,
+              }
+            : null,
+        );
+        drawing = requestAnimationFrame(follow);
+      };
+      player.onplaying = () => {
+        started();
+        cancelAnimationFrame(drawing);
+        follow();
+      };
+      player.onended = () => ended(true);
+      player.onerror = () => ended(false);
+      player.play().catch(() => ended(false));
     });
 
   (async () => {
@@ -147,7 +200,7 @@ export function play(
           next = load(part + 1); // made while this sentence plays
           next.catch(() => {});
         }
-        if (!(await playOne(current.blob)) || !more) break;
+        if (!(await playOne(current)) || !more) break;
         current = await next;
         part += 1;
       }
@@ -155,13 +208,16 @@ export function play(
     } catch {
       // Our voice is not available: the browser reads it, unless part was already heard.
       if (stopped) return;
-      if (part === 0) browserVoice(fallbackText, started, finish);
-      else finish();
+      if (part === 0) {
+        onFrame(null);
+        browserVoice(fallbackText, started, finish);
+      } else finish();
     }
   })();
 
   return () => {
     stopped = true;
+    cancelAnimationFrame(drawing);
     audio?.pause();
     if ("speechSynthesis" in window) speechSynthesis.cancel();
   };

@@ -1,48 +1,68 @@
-# Two question sets. The interviewer may reword these and ask follow-ups.
+# Two question sets. The interviewer may reword follow-ups; main questions are asked as written.
 # Stages run in order: verify, assess, salary, close. Aim: about 15 minutes.
+# "assesses" lists the sub-criteria (competencies.yaml) that the answer is scored on.
+# Templates (templates.yaml, and HR's own) choose which of these are asked.
+# "answer_time" is shown to the candidate as a guide. Length is never scored or cut off.
 # Never add questions about age, religion, marital status or family.
 
 fresher:
   - id: f_intro
+    answer_time: about 1 minute
     stage: verify
     text: Could you tell me a bit about yourself and what you've been studying or working on?
-    competencies: [communication]
   - id: f_availability
+    answer_time: a few seconds
     stage: verify
     think_seconds: 5
     text: When would you be able to join, and is there anything, like exams or a notice period, that affects that date?
   - id: f_location
+    answer_time: a few seconds
     stage: verify
     think_seconds: 5
     text: This role is based in Bengaluru. Are you open to working from there?
   - id: f_motivation
+    answer_time: 30 to 60 seconds
     stage: assess
     text: What draws you to AI engineering, and to this role in particular?
-    competencies: [motivation_learning]
+    assesses: [interest]
   - id: f_project
+    answer_time: 1 to 2 minutes
     stage: assess
     think_seconds: 30
     challenge: true
     text: Pick a project you're proud of. What was the problem, and what did you personally build?
-    competencies: [role_fit, ownership, communication]
+    assesses: [clarity, initiative, technical_depth]
+  - id: f_explain
+    answer_time: 30 to 60 seconds
+    stage: assess
+    text: Pick something technical you built. How would you explain it to someone who doesn't code?
+    assesses: [translation]
   - id: f_learning
+    answer_time: 30 to 60 seconds
     stage: assess
     text: Tell me about something you taught yourself recently. How did you go about it?
-    competencies: [motivation_learning]
+    assesses: [learning_agility]
   - id: f_pressure
+    answer_time: 1 to 2 minutes
     stage: assess
-    text: Tell me about a time a deadline was tight or something broke at the last minute. What did you do?
-    competencies: [pressure_handling, ownership]
+    text: Tell me about a time something you were responsible for went wrong or ran late. What did you do?
+    assesses: [accountability, stress_tolerance]
   - id: f_teamwork
+    answer_time: 1 to 2 minutes
     stage: assess
     challenge: true
     text: Describe a time you disagreed with a teammate. How did it get resolved?
-    competencies: [culture_fit]
+    assesses: [teamwork, conflict]
+  - id: f_feedback
+    answer_time: 1 to 2 minutes
+    stage: assess
+    text: Tell me about feedback you disagreed with. What did you do?
+    assesses: [openness]
   - id: f_working_style
+    answer_time: 30 to 60 seconds
     stage: assess
     think_seconds: 5
     text: When you're given something new, do you prefer clear guidance or room to figure it out?
-    competencies: [ownership]
   - id: f_salary
     stage: salary
     think_seconds: 5
@@ -51,49 +71,65 @@ fresher:
     stage: close
     think_seconds: 5
     text: That's everything from my side. Is there anything you'd like to add or ask?
-    competencies: [communication]
 
 experienced:
   - id: e_intro
+    answer_time: about 1 minute
     stage: verify
     text: Could you walk me through your background and what you do in your current or most recent role?
-    competencies: [communication, role_fit]
   - id: e_availability
+    answer_time: a few seconds
     stage: verify
     think_seconds: 5
     text: What is your notice period, and is there any flexibility on your joining date?
   - id: e_location
+    answer_time: a few seconds
     stage: verify
     think_seconds: 5
     text: This role is based in Bengaluru. Are you open to working from there?
   - id: e_motivation
+    answer_time: 30 to 60 seconds
     stage: assess
     text: What's making you look for a change, and why this role?
-    competencies: [motivation_learning]
+    assesses: [interest]
   - id: e_project
+    answer_time: 1 to 2 minutes
     stage: assess
     think_seconds: 30
     challenge: true
     text: Tell me about a piece of work that had real impact. What was the situation, what did you do, and what was the result?
-    competencies: [role_fit, ownership, communication]
+    assesses: [clarity, initiative, technical_depth]
+  - id: e_explain
+    answer_time: 30 to 60 seconds
+    stage: assess
+    text: Pick something technical you built. How would you explain it to someone who doesn't code?
+    assesses: [translation]
   - id: e_setback
+    answer_time: 1 to 2 minutes
     stage: assess
     text: Tell me about something that went wrong in a project you were responsible for. What did you do?
-    competencies: [ownership, pressure_handling]
+    assesses: [accountability, stress_tolerance]
   - id: e_learning
+    answer_time: 30 to 60 seconds
     stage: assess
     text: What's a tool or idea you had to learn quickly for work, and how did you get up to speed?
-    competencies: [motivation_learning]
+    assesses: [learning_agility]
   - id: e_teamwork
+    answer_time: 1 to 2 minutes
     stage: assess
     challenge: true
     text: Describe a disagreement with a colleague about a technical decision. How was it resolved?
-    competencies: [culture_fit, communication]
+    assesses: [teamwork, conflict]
+  - id: e_feedback
+    answer_time: 1 to 2 minutes
+    stage: assess
+    text: Tell me about feedback you disagreed with. What did you do?
+    assesses: [openness]
   - id: e_working_style
+    answer_time: 30 to 60 seconds
     stage: assess
     think_seconds: 5
     text: How much direction do you like from a lead, and when do you go ahead on your own?
-    competencies: [ownership]
   - id: e_salary
     stage: salary
     think_seconds: 5
@@ -102,4 +138,3 @@ experienced:
     stage: close
     think_seconds: 5
     text: That's everything from my side. Is there anything you'd like to add or ask?
-    competencies: [communication]
