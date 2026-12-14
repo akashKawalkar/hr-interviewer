@@ -18,5 +18,10 @@ def record(notes: dict) -> dict:
         "average_score": card.get("average"),
         "incomplete_interview": card.get("incomplete"),
         "scores": {s["id"]: s["score"] for s in card.get("scores", [])},
-        "flags": [{"type": f["type"], "status": f["status"]} for f in notes["flags"]],
+        # A welfare concern is for HR only, not for the tracking system.
+        "flags": [
+            {"type": f["type"], "status": f["status"]}
+            for f in notes["flags"]
+            if f["type"] != "distress"
+        ],
     }

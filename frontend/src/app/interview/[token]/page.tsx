@@ -18,6 +18,8 @@ export type State = {
   input: "text" | "salary" | null;
   think_seconds: number;
   allow_typing: boolean;
+  closing: boolean;
+  no_rush: boolean;
 };
 
 export default function InterviewPage({ params }: PageProps<"/interview/[token]">) {

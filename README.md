@@ -67,7 +67,11 @@ its scripts on other addresses.
 - A person reviews the flags and makes the decision.
 - Questions on age, religion, marital or family status are filtered out.
 
-Edit the questions, competencies, company profile and consent text in `backend/app/content/`.
+Edit the questions, competencies, company profile, candidate FAQ (`faq.yaml`) and consent text in
+`backend/app/content/`. The FAQ holds example facts for a made-up company.
+
+A candidate who mentions self-harm is given a helpline (India) and offered to stop, and HR gets a
+flag. This is a safety net, not a reliable detector.
 
 ## Your own voice for the interviewer
 

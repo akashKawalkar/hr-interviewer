@@ -47,6 +47,7 @@ class Content(BaseModel):
     company: Company
     rules: list[str]
     competencies: list[Competency]
+    faq: list[str]  # what the interviewer may tell a candidate, word for word
     questions: dict[Track, list[Question]]
 
     @model_validator(mode="after")
@@ -83,6 +84,7 @@ def get_content() -> Content:
         company=_read("company.yaml"),
         rules=competencies["rules"],
         competencies=competencies["competencies"],
+        faq=_read("faq.yaml")["facts"],
         questions=_read("questions.yaml"),
     )
 

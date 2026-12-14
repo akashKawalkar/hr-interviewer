@@ -26,7 +26,12 @@ type Notes = {
   status: string;
   can_decide: boolean;
   ended: string | null;
-  candidate_questions: { message_id: number; topic: string; text: string }[];
+  candidate_questions: {
+    message_id: number;
+    topic: string;
+    text: string;
+    needs_reply?: boolean; // missing on older interviews
+  }[];
   decision: {
     final_decision: string;
     decided_by: string;
@@ -209,7 +214,11 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
       <h1 className="mt-4 text-2xl font-semibold">{notes.name}</h1>
       <p className={muted}>
         {notes.email} · {notes.role} ·{" "}
-        {notes.ended === "no_response" ? "ended: no response" : words(notes.status)}
+        {notes.ended === "no_response"
+          ? "ended: no response"
+          : notes.ended === "stopped"
+            ? "stopped early at the candidate's request"
+            : words(notes.status)}
       </p>
       {notes.has_resume && (
         <button onClick={openResume} className="mt-1 underline">
@@ -400,6 +409,11 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
             <p key={q.message_id} className="mt-2">
               <Quote text={q.text} message={q.message_id} />{" "}
               <span className={muted}>({words(q.topic)})</span>
+              {q.needs_reply && (
+                <span className="ml-2 rounded border border-amber-300 bg-amber-50 px-2 text-sm">
+                  needs a reply
+                </span>
+              )}
             </p>
           ))}
         </section>

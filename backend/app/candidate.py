@@ -48,6 +48,8 @@ class State(BaseModel):
     input: Literal["text", "salary"] | None = None  # what the chat should ask for
     think_seconds: int = 15  # how much thought the current question deserves
     allow_typing: bool = False  # HR's switch, for a candidate who cannot use a microphone
+    closing: bool = False  # the last question: silence simply ends the interview
+    no_rush: bool = False  # just offered to stop: do not nudge
 
 
 def state_of(
@@ -78,6 +80,8 @@ def state_of(
         if step == "interview":
             state.input = "salary" if interview["stage"] == "salary" else "text"
             state.think_seconds = interview["stated"].get("think_seconds", 15)
+            state.closing = interview["stage"] == "close"
+            state.no_rush = bool(interview["stated"].get("awaiting_choice"))
     return state
 
 
@@ -102,7 +106,7 @@ def catch_up(
             else:
                 engine.greet(db, interview, candidate)
             interview = db.get_interview(interview["id"])
-            if interview["status"] == "completed":  # it has just ended
+            if interview["status"] in ("completed", "abandoned"):  # it has just ended
                 background.add_task(scorecard.create_in_background, db, llm, interview["id"])
             messages = db.list_messages(interview["id"])
     return state_of(interview, candidate, messages, key)
@@ -204,6 +208,7 @@ class Answer(BaseModel):
     salary: Salary | None = None
     voice: Spoken | None = None
     unclear_audio: bool = False  # twice not understood and not typed: move on, no score
+    no_answer: bool = False  # stayed silent after being nudged: move on, no score
     first_key_ms: int | None = Field(default=None, ge=0)
     response_ms: int | None = Field(default=None, ge=0)
 
@@ -238,6 +243,8 @@ def send_message(
         interview = db.update_interview(interview["id"], {"stated": stated})
     elif body.unclear_audio:
         content = engine.UNCLEAR_AUDIO
+    elif body.no_answer:
+        content = engine.NO_ANSWER
     elif body.text:
         if not body.voice and not interview.get("allow_typing"):
             raise HTTPException(403, "Please answer aloud. Contact HR if you cannot.")
@@ -261,7 +268,7 @@ def send_message(
         interview["id"],
         content,
         body.client_msg_id,
-        input_mode="voice" if body.voice or body.unclear_audio else "text",
+        input_mode="voice" if body.voice or body.unclear_audio or body.no_answer else "text",
         metrics=metrics,
     )
     return catch_up(db, llm, interview, candidate, key, background)

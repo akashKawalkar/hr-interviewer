@@ -194,7 +194,10 @@ def build(llm: LLM, interview: dict, candidate: dict, messages: list[dict], inco
     questions = content.questions["fresher" if fresher else "experienced"]
     # Pay is left out so that it cannot colour the scores.
     salary_ids = {q.id for q in questions if q.stage == "salary"}
-    kept = [m for m in messages if m["question_id"] not in salary_ids]
+    excluded = interview["stated"].get("excluded", [])  # said in distress: never scored
+    kept = [
+        m for m in messages if m["question_id"] not in salary_ids and m["id"] not in excluded
+    ]
     answers = [m for m in kept if m["sender"] == "candidate"]
     if not answers:
         raise LLMError("there are no answers to score")

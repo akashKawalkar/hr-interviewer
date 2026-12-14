@@ -196,7 +196,7 @@ export default function HrPage() {
               </Link>
               <p className="text-sm text-zinc-500">
                 {c.email} ·{" "}
-                {c.status === "abandoned" ? "ended: no response" : c.status.replace("_", " ")}
+                {c.status === "abandoned" ? "ended early" : c.status.replace("_", " ")}
                 {c.form_submitted && " · form filled"}
               </p>
               {c.recommendation && (

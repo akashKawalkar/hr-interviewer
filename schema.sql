@@ -93,6 +93,11 @@ create table if not exists flags (
   created_at     timestamptz not null default now()
 );
 
+-- Flag types added later.
+alter table flags drop constraint if exists flags_type_check;
+alter table flags add constraint flags_type_check
+  check (type in ('evasive', 'salary_out_of_band', 'distress', 'conduct'));
+
 -- Saves a candidate message. Sending the same client_msg_id twice returns the first one.
 drop function if exists add_candidate_message(uuid, text, text, text);
 create or replace function add_candidate_message(

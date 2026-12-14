@@ -1,0 +1,16 @@
+# What the interviewer may tell a candidate. Example facts for a made-up company: edit them.
+# The AI only picks which line answers a question; the line is then read out word for word,
+# so write each one as the interviewer would say it. Anything not covered is noted for HR.
+facts:
+  - "Our only office is in Bengaluru. We don't have one in Pune or any other city."
+  - "We work hybrid: three days a week in the office and two from home."
+  - "We don't offer fully remote roles at the moment."
+  - "Working hours are flexible, with everyone online from eleven to four."
+  - "We're a start-up that builds ready-made AI agents for specific business tasks."
+  - "The AI engineering team is small, about eight people, and reports to the head of engineering."
+  - "Day to day, you would build and test AI agents in Python, mostly with large language models."
+  - "Benefits include health insurance, twenty-four days of paid leave and a yearly learning budget."
+  - "After this round there is a technical interview and then a final conversation with a founder."
+  - "You should hear from the HR team within a week."
+  - "New joiners have a three month probation period."
+  - "We can help with relocation to Bengaluru. HR will share the details if you are selected."

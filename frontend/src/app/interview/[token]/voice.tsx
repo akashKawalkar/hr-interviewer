@@ -26,6 +26,8 @@ type Props = {
   /** True when the answer reached the server. */
   onSpoken: (answer: SpokenAnswer) => Promise<boolean>;
   onSkipUnclear: () => Promise<boolean>;
+  /** Stayed silent even after the nudge. */
+  onSilent: () => Promise<boolean>;
   /** The interviewer has finished speaking, or the candidate has started. */
   onListening: () => void;
   onSpeechStart: () => void;
@@ -40,9 +42,10 @@ const WAITS: Record<number, [number, number]> = {
   30: [3000, 8000],
 };
 const COUNTDOWN_MS = 2000; // always this long to see the words before they are sent
-const CHECK_IN_MS = 20_000;
-const CHECK_IN_TECHNICAL_MS = 40_000;
-const END_WARNING_MS = 30_000;
+const THINK_MS = 10_000; // free thinking time, then the nudge and the timer
+const THINK_LONG_MS = 20_000; // the same for the project question
+const AFTER_NUDGE_MS = 10_000; // then move on
+const NO_RUSH_MS = 60_000; // after the offer to stop
 const LIMIT_MS = 180_000; // then move on at the next pause
 const AMBER_MS = 150_000;
 const NOISE_MS = 1200; // an unclear sound shorter than this is just a noise
@@ -55,7 +58,8 @@ const LINES = {
   skip: "Sorry, I still couldn't catch that. Let's move on.",
   repeat: "Sorry, I didn't catch that. Could you say it again?",
   type_instead: "Sorry, I still couldn't catch that. Please type your answer instead.",
-  check_in: "Are you still there? Take your time, but the interview will end soon if I hear nothing.",
+  nudge: "It's okay if you're not sure. Take a moment, or we can move on.",
+  move_on: "No problem, let's move on.",
   wrap_up: "Thank you, let's pause there.",
 };
 
@@ -83,8 +87,8 @@ export function Voice(props: Props) {
   const [note, setNote] = useState("");
   const [words, setWords] = useState("");
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [ending, setEnding] = useState<number | null>(null);
-  const [elapsed, setElapsed] = useState<number | null>(null);
+  const [elapsed, setElapsed] = useState<number | null>(null); // the answer timer
+  const [spoke, setSpoke] = useState(false); // something was said in this answer
   const [failed, setFailed] = useState(false); // the answer did not reach the server
   const [offerSkip, setOfferSkip] = useState(false);
   const [loading, setLoading] = useState(false); // the question's audio is still being made
@@ -120,7 +124,9 @@ export function Voice(props: Props) {
     setWords("");
     setCountdown(null);
     setElapsed(null);
+    setSpoke(false);
     setFailed(false);
+    warnedAt.current = null;
   }
 
   /** Plays a line and resolves when it ends or is skipped. `show` marks the screen "Speaking". */
@@ -149,7 +155,6 @@ export function Voice(props: Props) {
   function startListening() {
     openedAt.current = listenSince.current = performance.now();
     warnedAt.current = null;
-    setEnding(null);
     setPhase("listening");
     latest.current.onListening();
   }
@@ -240,13 +245,24 @@ export function Voice(props: Props) {
     if (!sent && turn.current === asked) startListening();
   }
 
-  async function checkIn() {
+  /** "It's okay if you're not sure": from here the answer timer runs. */
+  async function nudge() {
     const asked = turn.current;
     setPhase("thinking");
-    await sayLine("check_in");
+    await sayLine("nudge");
     if (turn.current !== asked) return;
     openedAt.current = warnedAt.current = performance.now();
     setPhase("listening");
+  }
+
+  async function moveOn() {
+    const asked = turn.current;
+    setPhase("thinking");
+    // After the last question there is nothing to move on to: the goodbye follows.
+    const { closing, no_rush } = latest.current.state;
+    acknowledged.current = closing || no_rush ? Promise.resolve() : sayLine("move_on");
+    const sent = await latest.current.onSilent();
+    if (!sent && turn.current === asked) startListening();
   }
 
   async function askToRepeat() {
@@ -276,24 +292,22 @@ export function Voice(props: Props) {
 
     if (current.startedAt === null) {
       if (talking.current) return;
-      if (warnedAt.current === null) {
-        const patience = state.think_seconds >= 30 ? CHECK_IN_TECHNICAL_MS : CHECK_IN_MS;
-        if (now - listenSince.current > patience) void checkIn();
+      if (warnedAt.current !== null) {
+        setElapsed(now - warnedAt.current);
+        if (now - warnedAt.current > AFTER_NUDGE_MS) void moveOn();
         return;
       }
-      const left = END_WARNING_MS - (now - warnedAt.current);
-      setEnding(Math.max(0, Math.ceil(left / 1000)));
-      if (left <= 0) {
-        setPhase("thinking");
-        api<State>(`${url}/voice/no-response`, { method: "POST", headers })
-          .then(latest.current.onState)
-          .catch(() => setPhase("listening"));
+      const free = state.think_seconds >= 30 ? THINK_LONG_MS : THINK_MS;
+      if (now - listenSince.current > (state.no_rush ? NO_RUSH_MS : free)) {
+        if (state.closing || state.no_rush) void moveOn();
+        else void nudge();
       }
       return;
     }
 
     const length = now - current.startedAt;
     setElapsed(length);
+    setSpoke(true);
     if (talking.current || current.pending > 0) return;
 
     const text = current.texts.filter(Boolean).join(" ");
@@ -350,9 +364,8 @@ export function Voice(props: Props) {
       },
       onStart: () => {
         if (!answering()) return;
-        answer.current.startedAt ??= performance.now();
-        warnedAt.current = null;
-        setEnding(null);
+        // The timer may already be running after the nudge.
+        answer.current.startedAt ??= warnedAt.current ?? performance.now();
         latest.current.onSpeechStart();
       },
       onNoise: () => {
@@ -368,10 +381,8 @@ export function Voice(props: Props) {
           // It began over the interviewer. Keep the part that belongs to this turn.
           if (ours < QUIET_MS + OVERLAP_MS) return;
           samples = samples.slice(-Math.ceil(((ours + LEAD_MS) / 1000) * RATE));
-          warnedAt.current = null;
-          setEnding(null);
         }
-        answer.current.startedAt ??= now - (samples.length / RATE) * 1000;
+        answer.current.startedAt ??= warnedAt.current ?? now - (samples.length / RATE) * 1000;
         void heard(samples);
       },
       onLevel: (level) => {
@@ -445,7 +456,7 @@ export function Voice(props: Props) {
   const thinking = phase === "thinking" || props.sending;
   const listening = !thinking && phase === "listening";
   const open = listening && !typing && state.input === "text" && !micError;
-  const started = elapsed !== null;
+  const started = spoke;
   const status = micError
     ? "Microphone not available"
     : thinking
@@ -511,13 +522,6 @@ export function Voice(props: Props) {
         </p>
       )}
       {note && <p className="text-sm text-amber-700">{note}</p>}
-      {open && ending !== null && (
-        <p role="alert" className="rounded border border-amber-300 bg-amber-50 p-3">
-          I can&apos;t hear you. The interview will end in {ending} s unless you speak
-          {state.allow_typing && " or type"}.
-        </p>
-      )}
-
       <div className="flex items-center gap-4">
         {open && started && (
           <button onClick={doneSpeaking} className="rounded bg-zinc-900 px-4 py-2 text-white">

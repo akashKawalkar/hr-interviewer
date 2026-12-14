@@ -12,6 +12,7 @@ type Answer =
   | { text: string }
   | SpokenAnswer
   | { unclear_audio: true }
+  | { no_answer: true }
   | { salary: { current_ctc: number; expected_ctc: number } };
 
 type Props = {
@@ -153,6 +154,7 @@ export function Chat({ url, sessionKey, state, onState, resumed }: Props) {
         }}
         onSpoken={(spoken) => send(spoken, spoken.text)}
         onSkipUnclear={() => send({ unclear_audio: true }, "Skipped")}
+        onSilent={() => send({ no_answer: true }, "No answer")}
         // The answer is timed from when the interviewer stops speaking.
         onListening={() => {
           shownAt.current = performance.now();

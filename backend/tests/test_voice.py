@@ -163,15 +163,9 @@ def test_asking_about_the_budget_is_answered_noted_and_not_flagged(chat):
 
 def test_an_answer_that_also_asks_still_moves_on(chat):
     chat.start()
-    chat.ai.scripted_turns = [turn_reply(asked="company", question_reply="We are in Bengaluru.")]
+    chat.ai.scripted_turns = [turn_reply(asked="company", facts=[1])]
     chat.say()
     next_question = get_content().questions["experienced"][1].text
-    assert chat.db.messages[-1]["content"] == f"We are in Bengaluru.\n\n{next_question}"
-
-
-def test_silence_ends_the_interview(chat):
-    chat.start()
-    ended = chat.client.post(f"{URL}/voice/no-response", headers=HEADERS)
-    assert ended.json()["step"] == "closed"
-    assert chat.db.interview["status"] == "abandoned"
-    assert chat.db.interview["stated"]["ended"] == "no_response"
+    assert chat.db.messages[-1]["content"] == (
+        f"{get_content().faq[0]}\n\n{engine.CONTINUE_ON}\n\n{next_question}"
+    )

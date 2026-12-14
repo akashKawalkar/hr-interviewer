@@ -21,7 +21,16 @@ def fixed_texts() -> list[str]:
         engine.SCRIPTED_FOLLOW_UP,
         engine.SCRIPTED_CHALLENGE,
         engine.BACK_TO_QUESTION,
+        engine.CONTINUE_ON,
+        engine.ANYTHING_ELSE,
+        engine.KEEP_PROFESSIONAL,
+        engine.REPEAT_QUESTION,
+        engine.TAKE_YOUR_TIME,
+        engine.SUPPORT,
+        engine.STOPPED_GOODBYE,
+        engine.SILENT_GOODBYE,
         *engine.FIXED_REPLIES.values(),
+        *content.faq,
     ]
 
 

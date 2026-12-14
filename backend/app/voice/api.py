@@ -4,10 +4,9 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Response
 
-from app import scorecard
-from app.candidate import Ai, Db, Found, Key, State, state_of
+from app.candidate import Db, Found, Key, state_of
 from app.config import Settings, get_settings
 from app.db import DatabaseError
 from app.voice import audio, stt, tts, turn
@@ -20,7 +19,8 @@ LINES = {
     "skip": "Sorry, I still couldn't catch that. Let's move on.",
     "repeat": "Sorry, I didn't catch that. Could you say it again?",
     "type_instead": "Sorry, I still couldn't catch that. Please type your answer instead.",
-    "check_in": "Are you still there? Take your time, but the interview will end soon if I hear nothing.",
+    "nudge": "It's okay if you're not sure. Take a moment, or we can move on.",
+    "move_on": "No problem, let's move on.",
     "wrap_up": "Thank you, let's pause there.",
 }
 
@@ -117,16 +117,3 @@ def transcribe(
         except DatabaseError as error:  # the interview matters more than the recording
             logging.getLogger("uvicorn.error").error("Recording not kept: %s", error)
     return Heard(**heard.model_dump(), recording=path)
-
-
-@router.post("/no-response")
-def no_response(
-    found: Found, interview: Open, db: Db, llm: Ai, background: BackgroundTasks
-) -> State:
-    """The candidate stayed silent through the warnings. What was said is still scored."""
-    interview = db.update_interview(
-        interview["id"],
-        {"status": "abandoned", "stated": interview["stated"] | {"ended": "no_response"}},
-    )
-    background.add_task(scorecard.create_in_background, db, llm, interview["id"])
-    return state_of(interview, found[1])
