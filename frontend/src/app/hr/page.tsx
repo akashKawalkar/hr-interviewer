@@ -17,6 +17,8 @@ type Candidate = {
   decision: string | null;
   open_flags: number;
   allow_typing: boolean;
+  photo_check: boolean;
+  photo_concern: boolean;
 };
 
 // The passcode is remembered only in this browser tab.
@@ -106,6 +108,20 @@ export default function HrPage() {
         method: "POST",
         headers: { "X-HR-Passcode": passcode, "Content-Type": "application/json" },
         body: JSON.stringify({ allowed }),
+      });
+      show(passcode, await fetchCandidates(passcode));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  async function requirePhoto(id: string, required: boolean) {
+    setError("");
+    try {
+      await api(`/api/hr/candidates/${id}/photo-check`, {
+        method: "POST",
+        headers: { "X-HR-Passcode": passcode, "Content-Type": "application/json" },
+        body: JSON.stringify({ required }),
       });
       show(passcode, await fetchCandidates(passcode));
     } catch (e) {
@@ -229,6 +245,17 @@ export default function HrPage() {
                   Allow typing (only if they cannot use a microphone)
                 </label>
               )}
+              {c.status === "invited" && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={c.photo_check}
+                    onChange={(e) => requirePhoto(c.id, e.target.checked)}
+                  />
+                  Photo check before the interview
+                </label>
+              )}
+              {c.photo_concern && <p className="text-sm text-amber-700">Photo check: take a look</p>}
               {!c.recommendation && c.status !== "invited" && (
                 <button
                   onClick={() => score(c.id)}

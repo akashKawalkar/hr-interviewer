@@ -51,6 +51,7 @@ def build(candidate: dict, interview: dict, messages: list[dict], flags: list, c
             "expected_ctc": stated.get("expected_ctc"),
         },
         "ended": stated.get("ended"),
+        "photo": interview.get("environment_check"),
         "candidate_questions": stated.get("candidate_questions", []),
         "verify_answers": _verify_answers(candidate, messages),
         "scorecard": card["data"] if card else None,

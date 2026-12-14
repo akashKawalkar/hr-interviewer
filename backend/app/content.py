@@ -41,6 +41,7 @@ class Question(BaseModel):
 class Consent(BaseModel):
     version: str
     points: list[str]
+    photo_point: str  # added when HR has the photo check on
 
 
 class Content(BaseModel):

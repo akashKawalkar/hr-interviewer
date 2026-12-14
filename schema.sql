@@ -93,6 +93,9 @@ create table if not exists flags (
   created_at     timestamptz not null default now()
 );
 
+-- HR's switch for the photo taken before the interview.
+alter table interviews add column if not exists photo_check boolean not null default true;
+
 -- Flag types added later.
 alter table flags drop constraint if exists flags_type_check;
 alter table flags add constraint flags_type_check
@@ -193,6 +196,11 @@ on conflict (id) do nothing;
 -- Private storage for voice answers (10 MB a file).
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('recordings', 'recordings', false, 10485760, array['audio/wav'])
+on conflict (id) do nothing;
+
+-- Private storage for the photo taken before an interview (2 MB).
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('photos', 'photos', false, 2097152, array['image/jpeg'])
 on conflict (id) do nothing;
 
 -- Mock salary bands, annual INR. Replace with the real sheet.

@@ -6,6 +6,7 @@ import { use, useCallback, useEffect, useState } from "react";
 import { api, errorText } from "@/lib/api";
 import { hrHeaders, rupees } from "@/lib/hr";
 
+import { Photo, type PhotoResult } from "./photo";
 import { ReviewForm } from "./review";
 
 type Score = {
@@ -26,6 +27,7 @@ type Notes = {
   status: string;
   can_decide: boolean;
   ended: string | null;
+  photo: PhotoResult | null;
   candidate_questions: {
     message_id: number;
     topic: string;
@@ -358,6 +360,13 @@ export default function CandidatePage({ params }: PageProps<"/hr/candidates/[id]
               </li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {notes.photo && (
+        <section className={card}>
+          <h2 className="font-semibold">Photo check</h2>
+          <Photo url={url} result={notes.photo} />
         </section>
       )}
 

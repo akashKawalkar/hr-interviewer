@@ -7,6 +7,7 @@ import { api, errorText } from "@/lib/api";
 import { CandidateForm } from "./candidate-form";
 import { Chat } from "./chat";
 import { MicCheck } from "./mic-check";
+import { PhotoCheck } from "./photo-check";
 
 export type State = {
   step: "consent" | "form" | "ready" | "interview" | "elsewhere" | "closed";
@@ -20,6 +21,8 @@ export type State = {
   allow_typing: boolean;
   closing: boolean;
   no_rush: boolean;
+  photo_required: boolean;
+  photo_taken: boolean;
 };
 
 export default function InterviewPage({ params }: PageProps<"/interview/[token]">) {
@@ -83,6 +86,7 @@ export default function InterviewPage({ params }: PageProps<"/interview/[token]"
     }
   }
 
+  const needsPhoto = !!state?.photo_required && !state.photo_taken;
   const alert = error && (
     <p role="alert" className="mt-4 rounded border border-red-300 bg-red-50 p-3">
       {error}
@@ -151,15 +155,26 @@ export default function InterviewPage({ params }: PageProps<"/interview/[token]"
             continue.
           </p>
           <MicCheck onResult={setMicWorks} />
+          {state.photo_required && (
+            <PhotoCheck
+              url={url}
+              taken={state.photo_taken}
+              onTaken={() => setState((now) => now && { ...now, photo_taken: true })}
+            />
+          )}
           <button
             onClick={start}
-            disabled={starting || !micWorks}
+            disabled={starting || !micWorks || needsPhoto}
             className="mt-4 rounded bg-zinc-900 px-4 py-2 text-white disabled:opacity-50"
           >
             {starting ? "Starting…" : "Start the interview"}
           </button>
           {!micWorks && state.allow_typing && (
-            <button onClick={start} disabled={starting} className="ml-4 text-sm underline">
+            <button
+              onClick={start}
+              disabled={starting || needsPhoto}
+              className="ml-4 text-sm underline disabled:opacity-50"
+            >
               My microphone does not work: start and type
             </button>
           )}

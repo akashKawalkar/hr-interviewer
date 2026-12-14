@@ -3,10 +3,10 @@
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import engine, scorecard
+from app import engine, photo, scorecard
 from app.content import Consent, get_consent, get_content
 from app.db import Database, get_db
 from app.llm import LLM, get_llm
@@ -50,6 +50,8 @@ class State(BaseModel):
     allow_typing: bool = False  # HR's switch, for a candidate who cannot use a microphone
     closing: bool = False  # the last question: silence simply ends the interview
     no_rush: bool = False  # just offered to stop: do not nudge
+    photo_required: bool = False  # HR's switch
+    photo_taken: bool = False
 
 
 def state_of(
@@ -67,12 +69,18 @@ def state_of(
     else:
         step = "ready"
     company = get_content().company
+    consent = get_consent()
+    photo_required = bool(interview.get("photo_check"))
+    if photo_required:
+        consent = consent.model_copy(update={"points": [*consent.points, consent.photo_point]})
     state = State(
         step=step,
         name=candidate["name"],
         company=company.name,
         role=candidate["role"],
-        consent=get_consent(),
+        consent=consent,
+        photo_required=photo_required,
+        photo_taken=bool(interview.get("environment_check")),
         allow_typing=bool(interview.get("allow_typing")),
     )
     if same_tab and messages:
@@ -175,14 +183,45 @@ class Start(BaseModel):
 @router.post("/start")
 def start(body: Start, found: Found, db: Db, llm: Ai, background: BackgroundTasks) -> State:
     interview, candidate = found
-    step = state_of(interview, candidate, key=body.session_key).step
+    state = state_of(interview, candidate, key=body.session_key)
+    step = state.step
     if step == "ready":
+        if state.photo_required and not state.photo_taken:
+            raise HTTPException(409, "Please take your photo first, or contact HR.")
         interview = db.update_interview(
             interview["id"], {"status": "in_progress", "session_key": body.session_key}
         )
     elif step != "interview":
         raise HTTPException(409, "This interview cannot be started.")
     return catch_up(db, llm, interview, candidate, body.session_key, background)
+
+
+Jpeg = Annotated[bytes, Body(media_type="image/jpeg", max_length=photo.MAX_BYTES)]
+
+
+class PhotoReply(BaseModel):
+    """What the candidate is told. HR's note stays on the server."""
+
+    tips: list[str]
+    retakes_left: int
+
+
+@router.post("/photo")
+def take_photo(image: Jpeg, found: Found, db: Db, llm: Ai) -> PhotoReply:
+    interview, candidate = found
+    state = state_of(interview, candidate)
+    if state.step != "ready" or not state.photo_required:
+        raise HTTPException(409, "A photo is not needed now.")
+    if not image.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(422, "That is not a photo.")
+    attempts = (interview.get("environment_check") or {}).get("attempts", 0)
+    if attempts >= photo.MAX_ATTEMPTS:
+        raise HTTPException(429, "No more retakes. You can start the interview.")
+    db.upload_photo(interview["id"], image)
+    result = photo.check(llm, image)
+    record = result | {"attempts": attempts + 1, "taken_at": datetime.now(UTC).isoformat()}
+    db.update_interview(interview["id"], {"environment_check": record})
+    return PhotoReply(tips=photo.tips(result), retakes_left=photo.MAX_ATTEMPTS - attempts - 1)
 
 
 class Salary(BaseModel):

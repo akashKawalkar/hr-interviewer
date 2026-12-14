@@ -10,6 +10,7 @@ from app.config import get_settings
 
 RESUME_BUCKET = "resumes"
 RECORDING_BUCKET = "recordings"
+PHOTO_BUCKET = "photos"
 
 
 class DatabaseError(Exception):
@@ -106,6 +107,18 @@ class Database:
             headers={"Content-Type": "audio/wav"},
         )
         return path
+
+    def upload_photo(self, interview_id: str, jpeg: bytes) -> None:
+        """One photo per interview; a retake replaces it."""
+        self._send(
+            "POST",
+            f"/storage/v1/object/{PHOTO_BUCKET}/{interview_id}.jpg",
+            content=jpeg,
+            headers={"Content-Type": "image/jpeg", "x-upsert": "true"},
+        )
+
+    def download_photo(self, interview_id: str) -> bytes:
+        return self._send("GET", f"/storage/v1/object/{PHOTO_BUCKET}/{interview_id}.jpg").content
 
     # Interviews and messages
     def create_interview(self, candidate_id: str) -> dict:

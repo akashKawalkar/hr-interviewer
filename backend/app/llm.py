@@ -4,6 +4,7 @@ The rest of the app uses Message, Tool and Reply. LLM_PROVIDER in backend/.env p
 GeminiLLM, ClaudeLLM or, for local testing, ClaudeCodeLLM (in llm_claude_code.py).
 """
 
+import base64
 import json
 import re
 import time
@@ -43,6 +44,7 @@ class LLMError(Exception):
 class Message(BaseModel):
     role: Literal["user", "assistant"]
     text: str
+    image: bytes | None = None  # a JPEG shown with the text
 
 
 class Tool(BaseModel):
@@ -80,6 +82,21 @@ class LLM(Protocol):
     ) -> Reply: ...
 
 
+def _gemini_image(jpeg: bytes) -> dict:
+    return {"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(jpeg).decode()}}
+
+
+def _claude_content(message: Message) -> str | list:
+    if not message.image:
+        return message.text
+    source = {
+        "type": "base64",
+        "media_type": "image/jpeg",
+        "data": base64.b64encode(message.image).decode(),
+    }
+    return [{"type": "image", "source": source}, {"type": "text", "text": message.text}]
+
+
 class GeminiLLM:
     def __init__(
         self,
@@ -108,7 +125,10 @@ class GeminiLLM:
         body: dict = {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [
-                {"role": "model" if m.role == "assistant" else "user", "parts": [{"text": m.text}]}
+                {
+                    "role": "model" if m.role == "assistant" else "user",
+                    "parts": [{"text": m.text}] + ([_gemini_image(m.image)] if m.image else []),
+                }
                 for m in messages
             ],
             "generationConfig": {},
@@ -226,7 +246,7 @@ class ClaudeLLM:
         tools: list[Tool] | None = None,
         attempts: int = 2,
     ) -> Reply:
-        history = [{"role": m.role, "content": m.text} for m in messages]
+        history = [{"role": m.role, "content": _claude_content(m)} for m in messages]
         if history and history[0]["role"] == "assistant":
             # Claude expects the conversation to open with the user; ours opens with a greeting.
             history.insert(0, {"role": "user", "content": "(The interview begins.)"})

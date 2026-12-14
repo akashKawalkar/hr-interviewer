@@ -66,6 +66,8 @@ class ClaudeCodeLLM:
         attempts: int = 2,
     ) -> Reply:
         """A tool call is imitated by asking for the tool's arguments. Only one tool is supported."""
+        if any(m.image for m in messages):
+            raise LLMError("the Claude Code provider cannot look at images")
         if tools:
             if len(tools) > 1:
                 raise LLMError("the Claude Code provider supports one tool at a time")

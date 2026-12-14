@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
-from app import ats, decisions, hr_notes, scorecard
+from app import ats, decisions, hr_notes, photo, scorecard
 from app.config import Settings, get_settings
 from app.content import get_content
 from app.db import Database, DatabaseError, get_db
@@ -41,6 +41,8 @@ class CandidateRow(BaseModel):
     decision: str | None  # the human one
     open_flags: int
     allow_typing: bool
+    photo_check: bool
+    photo_concern: bool  # the AI saw something in the photo, or could not look
 
 
 def _one(linked):
@@ -58,6 +60,7 @@ def list_candidates(db: Annotated[Database, Depends(get_db)]) -> list[CandidateR
         if not interview:
             continue
         card = _one(interview.get("scorecards"))
+        seen = interview.get("environment_check")
         rows.append(
             CandidateRow(
                 id=candidate["id"],
@@ -71,6 +74,8 @@ def list_candidates(db: Annotated[Database, Depends(get_db)]) -> list[CandidateR
                 decision=interview.get("final_decision"),
                 open_flags=sum(f["status"] == "open" for f in interview.get("flags", [])),
                 allow_typing=bool(interview.get("allow_typing")),
+                photo_check=bool(interview.get("photo_check")),
+                photo_concern=bool(seen) and (not seen.get("checked") or bool(photo.tips(seen))),
             )
         )
     return rows
@@ -206,6 +211,27 @@ def set_typing(
     """Lets one candidate type their answers instead of speaking."""
     db.update_interview(_interview(db, candidate_id)["id"], {"allow_typing": typing.allowed})
     return {"saved": True}
+
+
+class PhotoCheck(BaseModel):
+    required: bool
+
+
+@router.post("/candidates/{candidate_id}/photo-check")
+def set_photo_check(
+    candidate_id: UUID, choice: PhotoCheck, db: Annotated[Database, Depends(get_db)]
+) -> dict:
+    """Whether this candidate is photographed before the interview."""
+    db.update_interview(_interview(db, candidate_id)["id"], {"photo_check": choice.required})
+    return {"saved": True}
+
+
+@router.get("/candidates/{candidate_id}/photo")
+def read_photo(candidate_id: UUID, db: Annotated[Database, Depends(get_db)]) -> Response:
+    interview = _interview(db, candidate_id)
+    if not interview.get("environment_check"):
+        raise HTTPException(404, "There is no photo for this candidate.")
+    return Response(db.download_photo(interview["id"]), media_type="image/jpeg")
 
 
 @router.get("/salary")

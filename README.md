@@ -70,6 +70,9 @@ its scripts on other addresses.
 Edit the questions, competencies, company profile, candidate FAQ (`faq.yaml`) and consent text in
 `backend/app/content/`. The FAQ holds example facts for a made-up company.
 
+HR can turn the photo check on or off for each candidate (on by default). One webcam photo is
+checked for who is in view, dress and setting. It is a note for HR, never part of the score.
+
 A candidate who mentions self-harm is given a helpline (India) and offered to stop, and HR gets a
 flag. This is a safety net, not a reliable detector.
 

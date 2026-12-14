@@ -392,10 +392,12 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
     # The salary reply is scripted, so nothing is ever negotiated. Silence needs no AI.
     if current.stage != "salary" and not skipped:
         system = _system_prompt(candidate, current, upcoming, allowed)
-        # The second call gets one try only, so the reply stays within the request time limit.
-        for attempts in (2, 1):
+        # Two single tries of the main model: the candidate is waiting, and the backup can be slow.
+        for attempts in (1, 1):
             candidate_turn = _ask_ai(llm, system, messages, attempts)
             move, source, text = _resolve_turn(candidate_turn, allowed, upcoming, candidate)
+            if not candidate_turn:
+                continue
             if source != "llm" or not has_prohibited_topic(text, candidate["name"]):
                 turn = candidate_turn
                 break
