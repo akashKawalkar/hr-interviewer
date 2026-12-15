@@ -143,7 +143,12 @@ export default function TemplatesPage() {
       {jobs.length > 1 && (
         <label className="mt-4 block">
           Job
-          <select value={job} onChange={(e) => choose(e.target.value)} className="field">
+          <select
+            value={job}
+            disabled={busy}
+            onChange={(e) => choose(e.target.value)}
+            className="field"
+          >
             {jobs.map((name, index) => (
               <option key={name} value={index === 0 ? "" : name}>
                 {name}

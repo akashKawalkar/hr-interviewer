@@ -67,11 +67,17 @@ export default function JobsPage() {
         headers: { ...hrHeaders(), "Content-Type": "application/json" },
         body: JSON.stringify(job),
       });
-      setData(await load());
-      edit(null);
-      setSaved(`Saved ${job.name}.`);
     } catch (e) {
       setError(errorText(e));
+      setBusy(false);
+      return;
+    }
+    edit(null); // saved: the form is emptied, whatever happens to the list
+    try {
+      setData(await load());
+      setSaved(`Saved ${job.name}.`);
+    } catch (e) {
+      setSaved(`Saved ${job.name}, but the list did not refresh. ${errorText(e)}`);
     } finally {
       setBusy(false);
     }

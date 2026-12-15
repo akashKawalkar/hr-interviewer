@@ -94,6 +94,26 @@ create table if not exists jobs (
   created_at  timestamptz not null default now()
 );
 
+create unique index if not exists jobs_name_any_case on jobs (lower(name));
+
+-- Saves a job and its salary bands, both or neither. A new job never replaces one: a taken name
+-- is refused (HTTP 409). p_about null leaves the jobs table alone (the built-in job).
+create or replace function save_job(p_name text, p_about text, p_bands jsonb, p_new boolean)
+returns void language plpgsql set search_path = public as $$
+begin
+  if p_new then
+    insert into jobs (name, about) values (p_name, p_about);
+  elsif p_about is not null then
+    update jobs set about = p_about where name = p_name;
+    if not found then raise exception 'job not found' using errcode = 'P0002'; end if;
+  end if;
+  insert into salary_bands (role, level, min_ctc, max_ctc)
+  select p_name, b.key, (b.value->>'min_ctc')::bigint, (b.value->>'max_ctc')::bigint
+    from jsonb_each(p_bands) b
+  on conflict (role, level)
+    do update set min_ctc = excluded.min_ctc, max_ctc = excluded.max_ctc;
+end $$;
+
 create table if not exists flags (
   id             bigint generated always as identity primary key,
   interview_id   uuid not null references interviews (id) on delete cascade,
@@ -204,6 +224,8 @@ revoke execute on function add_candidate_message(uuid, text, text, text, jsonb) 
 revoke execute on function save_agent_turn(uuid, bigint, text, text, text, text, text) from public, anon, authenticated;
 grant execute on function add_candidate_message(uuid, text, text, text, jsonb) to service_role;
 grant execute on function save_agent_turn(uuid, bigint, text, text, text, text, text) to service_role;
+revoke execute on function save_job(text, text, jsonb, boolean) from public, anon, authenticated;
+grant execute on function save_job(text, text, jsonb, boolean) to service_role;
 
 -- Private storage for resume PDFs (5 MB limit).
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

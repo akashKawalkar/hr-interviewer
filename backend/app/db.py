@@ -14,7 +14,9 @@ PHOTO_BUCKET = "photos"
 
 
 class DatabaseError(Exception):
-    pass
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status  # Supabase's HTTP status, if it answered
 
 
 class Database:
@@ -30,7 +32,8 @@ class Database:
             raise DatabaseError(f"cannot reach Supabase ({type(error).__name__})") from error
         if response.is_error:
             raise DatabaseError(
-                f"{method} {path}: HTTP {response.status_code} {response.text[:300]}"
+                f"{method} {path}: HTTP {response.status_code} {response.text[:300]}",
+                response.status_code,
             )
         return response
 
@@ -41,7 +44,7 @@ class Database:
         rows = self._select(table, **filters, limit="1")
         return rows[0] if rows else None
 
-    def _insert(self, table: str, row: dict | list, upsert: bool = False) -> dict:
+    def _insert(self, table: str, row: dict, upsert: bool = False) -> dict:
         prefer = "return=representation"
         if upsert:
             prefer += ",resolution=merge-duplicates"
@@ -226,13 +229,16 @@ class Database:
     def list_jobs(self) -> list[dict]:
         return self._select("jobs", order="created_at")
 
-    def save_job(self, name: str, about: str) -> None:
-        self._insert("jobs", {"name": name, "about": about}, upsert=True)
+    def save_job(self, name: str, about: str | None, bands: dict, new: bool) -> None:
+        """One step in the database. A taken name is HTTP 409, a missing job 404. A job with no
+        description (None) keeps no row: the built-in one."""
+        self._send(
+            "POST",
+            "/rest/v1/rpc/save_job",
+            json={"p_name": name, "p_about": about, "p_bands": bands, "p_new": new},
+        )
 
     # Salary bands, scorecards, flags
-    def set_bands(self, role: str, rows: list[dict]) -> None:
-        self._insert("salary_bands", rows, upsert=True)
-
     def get_band(self, role: str, level: str) -> dict | None:
         return self._one("salary_bands", role=f"eq.{role}", level=f"eq.{level}")
 

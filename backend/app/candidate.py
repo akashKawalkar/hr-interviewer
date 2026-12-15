@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import engine, jobs, photo, review, scorecard
+from app import engine, photo, review, scorecard
 from app.content import Consent, get_consent, get_content
 from app.db import Database, get_db
 from app.llm import LLM, get_llm
@@ -203,10 +203,7 @@ def submit_form(
     candidate = db.update_candidate(candidate["id"], changes)
     resume = candidate.get("resume_text") or ""
     if "vocabulary" not in interview["stated"]:  # normally made when HR added the resume
-        role = candidate["role"]
-        background.add_task(
-            vocabulary.prepare, db, llm, interview["id"], resume, role, jobs.work(db, role)
-        )
+        background.add_task(vocabulary.prepare, db, llm, interview["id"], resume, candidate["role"])
     return state_of(interview, candidate)
 
 

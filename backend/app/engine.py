@@ -447,7 +447,11 @@ def answer(db: Database, llm: LLM, interview: dict, candidate: dict, messages: l
     facts: list[str] = []
     # The salary reply is scripted, so nothing is ever negotiated. Silence needs no AI.
     if current.stage != "salary" and not skipped:
-        facts = jobs.facts(db, candidate["role"])
+        try:
+            facts = jobs.facts(db, candidate["role"])
+        except DatabaseError as error:  # the shared facts still answer most questions
+            logging.getLogger("uvicorn.error").warning("Job facts not read: %s", error)
+            facts = get_content().faq
         system = _system_prompt(candidate, current, upcoming, allowed, facts)
         # Two single tries: the candidate is waiting. The second is another provider if there is
         # one, otherwise the main model again, as the backup model can be slow.

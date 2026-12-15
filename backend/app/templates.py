@@ -154,7 +154,12 @@ def build(db: Database, llm: LLM, candidate: dict, track: Track, wanted: str) ->
     themed = [q for q in questions if q.theme]
     if themed:
         role = candidate["role"]
-        _word_themes(llm, themed, candidate.get("resume_text") or "", role, jobs.work(db, role))
+        try:
+            work = jobs.work(db, role)
+        except DatabaseError as error:
+            logging.getLogger("uvicorn.error").warning("Job not read: %s", error)
+            work = ""
+        _word_themes(llm, themed, candidate.get("resume_text") or "", role, work)
     return questions
 
 

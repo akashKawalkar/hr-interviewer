@@ -56,21 +56,42 @@ export default function HrPage() {
   const [addError, setAddError] = useState("");
   const [templates, setTemplates] = useState<{ id: string; name: string }[]>([]);
   const [defaultTemplate, setDefaultTemplate] = useState("");
-  const [jobs, setJobs] = useState<{ name: string }[]>([]);
+  const [jobs, setJobs] = useState<{ name: string }[] | null>(null); // null: loading or failed
+  const [jobsError, setJobsError] = useState("");
   const [job, setJob] = useState(""); // empty: the one that comes with the app
+  const templatesAsked = useRef(0); // only the latest reply is used
 
   /** The chosen job's templates. Without the list, the default template is used. */
   function loadTemplates(name: string) {
+    const asked = ++templatesAsked.current;
     setTemplates([]);
     api<{ default: string; templates: { id: string; name: string }[] }>(
       `/api/hr/templates?job=${encodeURIComponent(name)}`,
       { headers: { "X-HR-Passcode": passcode } },
     )
       .then((loaded) => {
+        if (asked !== templatesAsked.current) return;
         setTemplates(loaded.templates);
         setDefaultTemplate(loaded.default);
       })
-      .catch(() => setTemplates([]));
+      .catch(() => asked === templatesAsked.current && setTemplates([]));
+  }
+
+  /** A candidate is never added without the job list, or they could get the wrong job. */
+  function loadJobs() {
+    setJobs(null);
+    setJobsError("");
+    api<{ jobs: { name: string }[] }>("/api/hr/jobs", {
+      headers: { "X-HR-Passcode": passcode },
+    })
+      .then((loaded) => {
+        setJobs(loaded.jobs);
+        if (!loaded.jobs.slice(1).some((j) => j.name === job)) {
+          setJob(""); // the one chosen before is gone
+          loadTemplates("");
+        }
+      })
+      .catch((e) => setJobsError(`Could not load the jobs. ${errorText(e)}`));
   }
 
   function show(code: string, rows: Candidate[]) {
@@ -239,11 +260,7 @@ export default function HrPage() {
             setAddError("");
             popup.current?.showModal();
             loadTemplates(job);
-            api<{ jobs: { name: string }[] }>("/api/hr/jobs", {
-              headers: { "X-HR-Passcode": passcode },
-            })
-              .then((loaded) => setJobs(loaded.jobs))
-              .catch(() => setJobs([]));
+            loadJobs();
           }}
           aria-label="Add a candidate"
           title="Add a candidate"
@@ -302,7 +319,7 @@ export default function HrPage() {
             Resume (PDF, up to 5 MB)
             <input name="resume" type="file" accept="application/pdf" required className="field" />
           </label>
-          {jobs.length > 1 && (
+          {jobs && jobs.length > 1 && (
             <label className="block">
               Job
               <select
@@ -340,13 +357,21 @@ export default function HrPage() {
               </select>
             </label>
           )}
+          {jobsError && (
+            <p role="alert" className="alert">
+              {jobsError}{" "}
+              <button type="button" onClick={loadJobs} className="underline">
+                Try again
+              </button>
+            </p>
+          )}
           {addError && (
             <p role="alert" className="alert">
               {addError}
             </p>
           )}
-          <button disabled={busy} className={`${button} w-full`}>
-            {busy ? "Uploading…" : "Add candidate"}
+          <button disabled={busy || !jobs} className={`${button} w-full`}>
+            {busy ? "Uploading…" : jobs ? "Add candidate" : "Loading jobs…"}
           </button>
         </form>
       </dialog>

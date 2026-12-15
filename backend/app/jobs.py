@@ -27,15 +27,18 @@ class Band(BaseModel):
 
 
 class Job(BaseModel):
+    name: str
+    about: str = ""  # one fact to a line, each read out word for word if a candidate asks
+
+
+class Saved(Job):
+    """A job as HR sends it. The limits are for HR's form only: company.yaml is not held to them."""
+
     model_config = ConfigDict(str_strip_whitespace=True)
 
     # Letters, digits, spaces and the marks job titles use: "C++ Developer", "UI/UX Designer".
     name: str = Field(min_length=2, max_length=60, pattern=r"^[\w +#./&()-]+$")
-    # One fact to a line, each read out word for word if a candidate asks about the job.
     about: str = Field(default="", max_length=1000)
-
-
-class Saved(Job):
     bands: dict[str, Band]
 
 
@@ -48,11 +51,18 @@ def is_builtin(name: str) -> bool:
     return name == get_content().company.role
 
 
+def missing_table(error: DatabaseError) -> bool:
+    """Only an old schema.sql. Any other database error is passed on."""
+    return "PGRST205" in str(error) or "PGRST202" in str(error)
+
+
 def added(db: Database) -> list[Job]:
-    """The jobs HR added."""
+    """The jobs HR added. Raises DatabaseError, except before schema.sql has been run again."""
     try:
         return [Job(name=row["name"], about=row["about"]) for row in db.list_jobs()]
-    except DatabaseError as error:  # an old schema.sql leaves the built-in job working
+    except DatabaseError as error:
+        if not missing_table(error):
+            raise
         logging.getLogger("uvicorn.error").error("Run schema.sql again: %s", error)
         return []
 
@@ -92,11 +102,7 @@ def problem(job: Saved) -> str:
     return ""
 
 
-def save(db: Database, job: Saved) -> None:
-    """Bands first, so that a job is never offered without them."""
-    db.set_bands(
-        job.name,
-        [{"role": job.name, "level": level, **job.bands[level].model_dump()} for level in LEVELS],
-    )
-    if not is_builtin(job.name):  # the built-in one is described in company.yaml
-        db.save_job(job.name, job.about)
+def save(db: Database, job: Saved, new: bool) -> None:
+    """The job and its bands are saved together or not at all. A new job never replaces one."""
+    about = None if is_builtin(job.name) else job.about  # the built-in one is in company.yaml
+    db.save_job(job.name, about, {level: b.model_dump() for level, b in job.bands.items()}, new)

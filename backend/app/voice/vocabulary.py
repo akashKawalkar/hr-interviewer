@@ -13,6 +13,7 @@ from functools import lru_cache
 import yaml
 from pydantic import BaseModel
 
+from app import jobs
 from app.content import CONTENT_DIR, get_content
 from app.db import Database
 from app.guardrails import has_prohibited_topic
@@ -47,8 +48,10 @@ def _clean(terms: list[str]) -> list[str]:
 
 
 def _listed(llm: LLM, text: str, role: str = "") -> list[str]:
+    """Without a role, words for the company as a whole, used for every job."""
     company = get_content().company
-    about = f"Role: {role or company.role}. Company: {company.name}. {company.about}"
+    about = f"Role: {role}. " if role else ""
+    about += f"Company: {company.name}. {company.about}"
     reply = llm.generate(
         PROMPT,
         [Message(role="user", text=f"{about}\n\n<text>\n{text}\n</text>")],
@@ -57,11 +60,11 @@ def _listed(llm: LLM, text: str, role: str = "") -> list[str]:
     return _clean(reply.parse(Terms).terms)
 
 
-def prepare(
-    db: Database, llm: LLM, interview_id: str, resume: str, role: str = "", work: str = ""
-) -> None:
+def prepare(db: Database, llm: LLM, interview_id: str, resume: str, role: str = "") -> None:
     """Runs in the background after the upload. Without the list, speech is still transcribed."""
     try:
+        role = role or get_content().company.role
+        work = jobs.work(db, role)
         terms = _listed(llm, f"{work}\n{resume}" if work else resume, role)
         stated = db.get_interview(interview_id)["stated"]
         db.update_interview(interview_id, {"stated": stated | {"vocabulary": terms}})
@@ -73,8 +76,8 @@ def _company_text() -> str:
     content = get_content()
     questions = [q.text for track in content.questions.values() for q in track]
     company = content.company
-    facts = [*content.faq, *company.role_facts]
-    return "\n".join([company.about, *company.values, *facts, *questions])
+    # Shared by every job, so the built-in job's own facts are left out.
+    return "\n".join([company.about, *company.values, *content.faq, *questions])
 
 
 def _company_file():

@@ -139,8 +139,7 @@ def create_candidate(
             db.delete_resume(path)
         db.delete_candidate(candidate["id"])
         raise
-    work = jobs.work(db, role)
-    background.add_task(vocabulary.prepare, db, llm, interview["id"], text, role, work)
+    background.add_task(vocabulary.prepare, db, llm, interview["id"], text, role)
     return Created(token=interview["token"])
 
 
@@ -314,7 +313,7 @@ def _role(db: Database, job: str) -> str:
     """The name of the job asked for; the built-in one if none was."""
     if not job:
         return get_content().company.role
-    if not jobs.find(db, job):
+    if all(other.name != job for other in _listed_jobs(db)):
         raise HTTPException(422, "That job no longer exists. Reload the page.")
     return job
 
@@ -330,19 +329,35 @@ def read_jobs(db: Annotated[Database, Depends(get_db)]) -> dict:
         "jobs": [
             job.model_dump()
             | {"builtin": jobs.is_builtin(job.name), "bands": bands.get(job.name, {})}
-            for job in [jobs.builtin(), *jobs.added(db)]
+            for job in _listed_jobs(db)
         ],
     }
 
 
-def _save_job(db: Database, job: jobs.Saved, background: BackgroundTasks) -> dict:
+def _listed_jobs(db: Database) -> list[jobs.Job]:
+    """Every job. A database failure stops the request, so a job is never taken as missing."""
+    try:
+        rows = db.list_jobs()
+    except DatabaseError as error:
+        if jobs.missing_table(error):
+            raise HTTPException(503, RUN_SCHEMA) from error
+        raise
+    return [jobs.builtin(), *(jobs.Job(name=r["name"], about=r["about"]) for r in rows)]
+
+
+def _save_job(db: Database, job: jobs.Saved, new: bool, background: BackgroundTasks) -> dict:
     if wrong := jobs.problem(job):
         raise HTTPException(422, wrong)
     try:
-        db.list_jobs()  # fails here, before anything is written, on an old schema.sql
+        jobs.save(db, job, new)
     except DatabaseError as error:
-        raise HTTPException(503, RUN_SCHEMA) from error
-    jobs.save(db, job)
+        if jobs.missing_table(error):
+            raise HTTPException(503, RUN_SCHEMA) from error
+        if error.status == 409:
+            raise HTTPException(409, "There is already a job with that name.") from error
+        if error.status == 404:
+            raise HTTPException(404, "That job no longer exists. Reload the page.") from error
+        raise
     if not jobs.is_builtin(job.name):
         facts = jobs.facts(db, job.name)[len(get_content().faq) :]
         background.add_task(prepare.job, job.name, facts)
@@ -353,12 +368,12 @@ def _save_job(db: Database, job: jobs.Saved, background: BackgroundTasks) -> dic
 def add_job(
     job: jobs.Saved, db: Annotated[Database, Depends(get_db)], background: BackgroundTasks
 ) -> dict:
-    taken = [jobs.builtin(), *jobs.added(db)]
+    taken = _listed_jobs(db)
     if any(other.name.lower() == job.name.lower() for other in taken):
         raise HTTPException(409, "There is already a job with that name.")
     if len(taken) >= jobs.MAX_JOBS:
         raise HTTPException(409, f"At most {jobs.MAX_JOBS} jobs.")
-    return _save_job(db, job, background)
+    return _save_job(db, job, True, background)  # the database refuses a name taken meanwhile
 
 
 @router.put("/jobs")
@@ -366,9 +381,9 @@ def change_job(
     job: jobs.Saved, db: Annotated[Database, Depends(get_db)], background: BackgroundTasks
 ) -> dict:
     """Changes the description and bands. The name stays, as candidates are filed under it."""
-    if not jobs.find(db, job.name):
+    if all(other.name != job.name for other in _listed_jobs(db)):
         raise HTTPException(404, "That job no longer exists. Reload the page.")
-    return _save_job(db, job, background)
+    return _save_job(db, job, False, background)
 
 
 @router.get("/templates")

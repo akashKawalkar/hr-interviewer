@@ -4,6 +4,7 @@ from test_interview import Chat, ChatDatabase, FakeAI
 
 from app import jobs, scorecard
 from app.content import get_content
+from app.db import DatabaseError
 from app.main import app
 from app.voice import prepare, vocabulary
 
@@ -18,15 +19,23 @@ class JobsDatabase(ChatDatabase):
         super().__init__()
         self.jobs = {}
         self.saved_templates = {}
+        self.jobs_down = None  # the error list_jobs raises
 
     def list_jobs(self):
+        if self.jobs_down:
+            raise self.jobs_down
         return list(self.jobs.values())
 
-    def save_job(self, name, about):
-        self.jobs[name] = {"name": name, "about": about}
-
-    def set_bands(self, role, rows):
-        self.bands |= {(role, row["level"]): row for row in rows}
+    def save_job(self, name, about, bands, new):
+        """Like the database function: all or nothing."""
+        if new and name.lower() in {n.lower() for n in self.jobs}:
+            raise DatabaseError("duplicate key", 409)
+        if not new and about is not None and name not in self.jobs:
+            raise DatabaseError("job not found", 404)
+        if about is not None:
+            self.jobs[name] = {"name": name, "about": about}
+        for level, band in bands.items():
+            self.bands[(name, level)] = {"role": name, "level": level, **band}
 
     def list_bands(self):
         return list(self.bands.values())
@@ -96,6 +105,55 @@ def test_a_candidate_is_added_for_a_job_that_exists(chat):
     assert upload(NAME).status_code == 422
     add(chat)
     assert upload(NAME).status_code == 201 and chat.db.candidate["role"] == NAME
+
+
+def test_a_failed_job_list_is_an_error_not_a_missing_job(chat):
+    add(chat)
+    chat.db.jobs_down = DatabaseError("timed out", 504)
+    again = add(chat, JOB | {"about": "Something else.", "bands": {**BANDS}})
+    assert again.status_code == 502
+    assert chat.client.get("/api/hr/jobs", headers=PASS).status_code == 502
+    assert chat.db.jobs[NAME]["about"] == FACT
+
+
+def test_an_old_database_still_runs_the_built_in_job(chat):
+    chat.db.jobs_down = DatabaseError("PGRST205 no table", 404)
+    assert jobs.added(chat.db) == []
+    assert add(chat).status_code == 503
+
+
+def test_a_name_taken_meanwhile_is_refused_by_the_database(chat):
+    add(chat)
+    taken = jobs.Saved(**JOB | {"about": "Other."})
+    with pytest.raises(DatabaseError):
+        jobs.save(chat.db, taken, new=True)
+    assert chat.db.jobs[NAME]["about"] == FACT
+
+
+def test_the_interview_goes_on_if_the_job_cannot_be_read(chat):
+    add(chat)
+    chat.db.candidate["role"] = NAME
+    chat.start()
+    chat.db.jobs_down = DatabaseError("timed out", 504)
+    assert chat.say().status_code == 200
+
+
+def test_the_built_in_job_may_break_the_form_rules():
+    from app.content import Company
+
+    company = get_content().company
+    try:
+        get_content.cache_clear()
+        odd = Company(**company.model_dump() | {"role": "Engineer, AI", "role_facts": ["x" * 1500]})
+        get_content().company = odd
+        assert jobs.builtin().name == "Engineer, AI"
+    finally:
+        get_content.cache_clear()
+
+
+def test_the_company_word_list_has_no_built_in_job_facts():
+    for fact in get_content().company.role_facts:
+        assert fact not in vocabulary._company_text()
 
 
 def test_the_interview_and_scoring_are_about_the_job(chat):
