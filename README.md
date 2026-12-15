@@ -1,5 +1,7 @@
 # HR Interviewer Agent
 
+**Live demo:** <https://hr-interviewer-three.vercel.app/> (HR pages need a passcode)
+
 Runs the HR round for freshers and candidates with 0–6 years of experience. HR uploads a resume
 and sends the candidate a link. The candidate fills in a short form and talks with an AI
 interviewer (HR can allow typing for someone who cannot use a microphone). HR then gets a scorecard, flags with evidence and a salary band check, and makes
